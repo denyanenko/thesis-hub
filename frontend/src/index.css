@@ -1,5 +1,66 @@
+html {
+    scrollbar-gutter: stable;
+}
+
 .auth-card {
     max-width: 480px;
+}
+
+.search-addon-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1rem;
+    height: 1rem;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.search-addon-icon .spinner-border-sm {
+    width: 0.85rem;
+    height: 0.85rem;
+    border-width: 0.14em;
+}
+
+.search-input-group .search-input-control {
+    padding-right: 2rem;
+    border-top-right-radius: var(--bs-border-radius) !important;
+    border-bottom-right-radius: var(--bs-border-radius) !important;
+}
+
+.search-input-group.input-group-sm .search-input-control {
+    padding-right: 1.85rem;
+    border-top-right-radius: var(--bs-border-radius-sm) !important;
+    border-bottom-right-radius: var(--bs-border-radius-sm) !important;
+}
+
+.search-clear-btn {
+    position: absolute;
+    right: 0.35rem;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 6;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.4rem;
+    height: 1.4rem;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--bs-secondary-color);
+    font-size: 0.75rem;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+        color 0.12s ease,
+        background-color 0.12s ease;
+}
+
+.search-clear-btn:hover {
+    color: var(--bs-body-color);
+    background-color: var(--bs-tertiary-bg);
 }
 
 .alert-dismissible .btn-close {
@@ -154,6 +215,65 @@
 .bulk-grid-table input,
 .bulk-grid-table select {
     min-width: 120px;
+}
+
+/* Приглушені підказки в порожніх клітинках, щоб заповнені дані контрастно виділялися */
+.bulk-grid-table input::placeholder {
+    color: rgba(var(--bs-body-color-rgb), 0.34);
+    opacity: 1;
+}
+
+.bulk-grid-table .searchable-select-trigger {
+    min-width: 170px;
+    max-width: 260px;
+}
+
+.bulk-grid-table .searchable-select-trigger.text-muted {
+    color: rgba(var(--bs-body-color-rgb), 0.38) !important;
+}
+
+.searchable-select-trigger {
+    cursor: pointer;
+}
+
+.searchable-select-trigger:disabled {
+    cursor: not-allowed;
+    opacity: 0.65;
+}
+
+.searchable-select-menu {
+    z-index: 1080;
+    overflow: hidden;
+    outline: none;
+}
+
+.searchable-select-list {
+    position: relative;
+    overflow-y: auto;
+}
+
+.searchable-select-option {
+    display: block;
+    width: 100%;
+    padding: 0.375rem 0.75rem;
+    border: 0;
+    background: transparent;
+    color: var(--bs-body-color);
+    text-align: left;
+    line-height: 1.35;
+    overflow-wrap: break-word;
+    cursor: pointer;
+}
+
+.searchable-select-option:hover,
+.searchable-select-option.is-active {
+    background-color: var(--bs-tertiary-bg);
+}
+
+.searchable-select-option.is-selected {
+    background-color: var(--bs-primary-bg-subtle);
+    color: var(--bs-primary-text-emphasis);
+    font-weight: 500;
 }
 
 .bulk-status-cell {
