@@ -9,7 +9,6 @@ import Card from 'react-bootstrap/Card';
 import Col from 'react-bootstrap/Col';
 import Container from 'react-bootstrap/Container';
 import Form from 'react-bootstrap/Form';
-import InputGroup from 'react-bootstrap/InputGroup';
 import Row from 'react-bootstrap/Row';
 import Spinner from 'react-bootstrap/Spinner';
 import Table from 'react-bootstrap/Table';
@@ -20,6 +19,7 @@ import {
     type SpecialtyItem,
 } from '../api/specialties';
 import { EDUCATIONAL_PROGRAMS_KEY } from '../api/educationalPrograms';
+import SearchInput from '../components/SearchInput';
 import SpecialtyFormModal from '../components/specialties/SpecialtyFormModal';
 import ReplaceSpecialtyModal from '../components/specialties/ReplaceSpecialtyModal';
 import ConfirmSpecialtyActionModal from '../components/specialties/ConfirmSpecialtyActionModal';
@@ -28,6 +28,8 @@ import {
     getSpecialtyBranchKey,
     getSpecialtyCodeStyle,
 } from '../components/specialties/branchColors';
+import { useIsDesktop } from '../hooks/useMediaQuery';
+import { useProgressiveList } from '../hooks/useProgressiveList';
 
 type StatusFilter = 'active' | 'all' | 'inactive' | 'replaced';
 
@@ -68,6 +70,7 @@ function formatDateUk(iso: string | null): string | null {
 
 export default function SpecialtiesPage() {
     const queryClient = useQueryClient();
+    const isDesktop = useIsDesktop();
     const [searchParams, setSearchParams] = useSearchParams();
 
     const statusFilter = parseStatusFilter(searchParams.get('status'));
@@ -110,12 +113,15 @@ export default function SpecialtiesPage() {
         });
     };
 
-    const setSearchQuery = (nextQuery: string) => {
-        updateSearchParams((next) => {
-            if (!nextQuery) next.delete('q');
-            else next.set('q', nextQuery);
-        });
-    };
+    const setSearchQuery = useCallback(
+        (nextQuery: string) => {
+            updateSearchParams((next) => {
+                if (!nextQuery) next.delete('q');
+                else next.set('q', nextQuery);
+            });
+        },
+        [updateSearchParams],
+    );
 
     const { data, isLoading, isError, error, refetch } = useQuery({
         queryKey: [...SPECIALTIES_KEY, true],
@@ -124,6 +130,25 @@ export default function SpecialtiesPage() {
 
     const specialties = useMemo(() => data?.specialties ?? [], [data]);
     const actor = data?.actor;
+
+    const specialtySearchIndex = useMemo(() => {
+        const map = new Map<number, string>();
+        for (const s of specialties) {
+            map.set(
+                s.id,
+                [
+                    s.code,
+                    s.name,
+                    s.replacedBy?.code ?? '',
+                    s.replacedBy?.name ?? '',
+                    ...s.replacedFrom.flatMap((prev) => [prev.code, prev.name]),
+                ]
+                    .join(' ')
+                    .toLowerCase(),
+            );
+        }
+        return map;
+    }, [specialties]);
 
     const counts = useMemo(() => {
         let active = 0;
@@ -154,7 +179,7 @@ export default function SpecialtiesPage() {
     }, [specialties]);
 
     const filteredSpecialties = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
+        const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
         return specialties.filter((s) => {
             if (statusFilter === 'active' && !s.isActive) return false;
             if (statusFilter === 'inactive' && s.isActive) return false;
@@ -164,26 +189,25 @@ export default function SpecialtiesPage() {
                 return false;
             }
 
-            if (q) {
-                const matchesSelf =
-                    s.code.toLowerCase().includes(q) || s.name.toLowerCase().includes(q);
-                const matchesReplacement =
-                    s.replacedBy !== null &&
-                    (s.replacedBy.code.toLowerCase().includes(q) ||
-                        s.replacedBy.name.toLowerCase().includes(q));
-                const matchesPredecessor = s.replacedFrom.some(
-                    (prev) =>
-                        prev.code.toLowerCase().includes(q) ||
-                        prev.name.toLowerCase().includes(q),
-                );
-                if (!matchesSelf && !matchesReplacement && !matchesPredecessor) {
+            if (tokens.length > 0) {
+                const haystack = specialtySearchIndex.get(s.id) ?? '';
+                if (!tokens.every((token) => haystack.includes(token))) {
                     return false;
                 }
             }
 
             return true;
         });
-    }, [specialties, statusFilter, branchFilter, searchQuery]);
+    }, [specialties, specialtySearchIndex, statusFilter, branchFilter, searchQuery]);
+
+    const {
+        visibleItems: visibleSpecialties,
+        hasMore: hasMoreSpecialties,
+        remainingCount: remainingSpecialtiesCount,
+        nextBatchSize: nextSpecialtiesBatchSize,
+        loadMore: loadMoreSpecialties,
+        sentinelRef: specialtiesSentinelRef,
+    } = useProgressiveList(filteredSpecialties, { initialCount: 50, step: 50 });
 
     const invalidateSpecialties = async () => {
         await Promise.all([
@@ -563,26 +587,14 @@ export default function SpecialtiesPage() {
                         </Col>
 
                         <Col xs={12} md={6} lg={4}>
-                            <InputGroup size="sm">
-                                <InputGroup.Text>
-                                    <i className="bi bi-search" />
-                                </InputGroup.Text>
-                                <Form.Control
-                                    type="search"
-                                    placeholder="Пошук за кодом або назвою…"
-                                    value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
-                                />
-                                {searchQuery && (
-                                    <Button
-                                        variant="outline-secondary"
-                                        onClick={() => setSearchQuery('')}
-                                        aria-label="Очистити пошук"
-                                    >
-                                        <i className="bi bi-x-lg" />
-                                    </Button>
-                                )}
-                            </InputGroup>
+                            <SearchInput
+                                size="sm"
+                                value={searchQuery}
+                                onCommit={setSearchQuery}
+                                delayMs={260}
+                                placeholder="Пошук за кодом або назвою…"
+                                ariaLabel="Пошук спеціальностей"
+                            />
                         </Col>
                     </Row>
                 </Card.Body>
@@ -601,103 +613,122 @@ export default function SpecialtiesPage() {
                         )}
                     </Card.Body>
                 ) : (
-                    <>
-                        {/* Десктопна таблиця */}
-                        <div className="d-none d-lg-block table-responsive">
-                            <Table hover className="mb-0 align-middle">
-                                <thead className="table-light">
-                                    <tr>
-                                        <th style={{ width: '110px' }}>Код</th>
-                                        <th>Назва та історія змін</th>
-                                        <th style={{ width: '120px' }}>Статус</th>
-                                        <th style={{ width: '110px' }} className="text-center">
-                                            ОП
-                                        </th>
-                                        {actor.isSuperAdmin && (
-                                            <th style={{ width: '190px' }} className="text-end">
-                                                Дії
+                    <div>
+                        {isDesktop ? (
+                            /* Десктопна таблиця */
+                            <div className="table-responsive">
+                                <Table hover className="mb-0 align-middle">
+                                    <thead className="table-light">
+                                        <tr>
+                                            <th style={{ width: '110px' }}>Код</th>
+                                            <th>Назва та історія змін</th>
+                                            <th style={{ width: '120px' }}>Статус</th>
+                                            <th style={{ width: '110px' }} className="text-center">
+                                                ОП
                                             </th>
-                                        )}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {filteredSpecialties.map((s) => (
-                                        <tr
-                                            key={s.id}
-                                            className={s.isActive ? undefined : 'table-light'}
-                                        >
-                                            <td>{renderCodeBadge(s.code, s.isActive)}</td>
-                                            <td>
-                                                <div
-                                                    className={
-                                                        s.isActive
-                                                            ? 'fw-medium specialty-name'
-                                                            : 'text-muted specialty-name'
-                                                    }
-                                                >
-                                                    {s.name}
-                                                </div>
-                                                {renderSuccessionMeta(s)}
-                                            </td>
-                                            <td>{renderStatusBadge(s)}</td>
-                                            <td className="text-center">
-                                                {renderProgramsCountLink(s, false)}
-                                            </td>
                                             {actor.isSuperAdmin && (
-                                                <td className="text-end">{renderActions(s)}</td>
+                                                <th style={{ width: '190px' }} className="text-end">
+                                                    Дії
+                                                </th>
                                             )}
                                         </tr>
-                                    ))}
-                                </tbody>
-                            </Table>
-                        </div>
-
-                        {/* Мобільний / планшетний список карток */}
-                        <div className="d-lg-none">
-                            {filteredSpecialties.map((s) => (
-                                <div
-                                    key={s.id}
-                                    className={`p-3 border-bottom ${s.isActive ? '' : 'bg-light'}`}
-                                >
-                                    <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
-                                        <div className="d-flex align-items-center gap-2 flex-wrap">
-                                            {renderCodeBadge(s.code, s.isActive)}
-                                            {renderStatusBadge(s)}
-                                        </div>
-                                        {renderProgramsCountLink(s, true)}
-                                    </div>
-
+                                    </thead>
+                                    <tbody>
+                                        {visibleSpecialties.map((s) => (
+                                            <tr
+                                                key={s.id}
+                                                className={s.isActive ? undefined : 'table-light'}
+                                            >
+                                                <td>{renderCodeBadge(s.code, s.isActive)}</td>
+                                                <td>
+                                                    <div
+                                                        className={
+                                                            s.isActive
+                                                                ? 'fw-medium specialty-name'
+                                                                : 'text-muted specialty-name'
+                                                        }
+                                                    >
+                                                        {s.name}
+                                                    </div>
+                                                    {renderSuccessionMeta(s)}
+                                                </td>
+                                                <td>{renderStatusBadge(s)}</td>
+                                                <td className="text-center">
+                                                    {renderProgramsCountLink(s, false)}
+                                                </td>
+                                                {actor.isSuperAdmin && (
+                                                    <td className="text-end">{renderActions(s)}</td>
+                                                )}
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </Table>
+                            </div>
+                        ) : (
+                            /* Мобільний / планшетний список карток */
+                            <div>
+                                {visibleSpecialties.map((s) => (
                                     <div
-                                        className={`specialty-name ${
-                                            s.isActive ? 'fw-medium' : 'text-muted'
-                                        }`}
+                                        key={s.id}
+                                        className={`p-3 border-bottom ${s.isActive ? '' : 'bg-light'}`}
                                     >
-                                        {s.name}
-                                    </div>
-
-                                    {renderSuccessionMeta(s)}
-
-                                    {actor.isSuperAdmin && (
-                                        <div className="mt-2 pt-2 border-top">
-                                            {renderActions(s)}
+                                        <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
+                                            <div className="d-flex align-items-center gap-2 flex-wrap">
+                                                {renderCodeBadge(s.code, s.isActive)}
+                                                {renderStatusBadge(s)}
+                                            </div>
+                                            {renderProgramsCountLink(s, true)}
                                         </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    </>
+
+                                        <div
+                                            className={`specialty-name ${
+                                                s.isActive ? 'fw-medium' : 'text-muted'
+                                            }`}
+                                        >
+                                            {s.name}
+                                        </div>
+
+                                        {renderSuccessionMeta(s)}
+
+                                        {actor.isSuperAdmin && (
+                                            <div className="mt-2 pt-2 border-top">
+                                                {renderActions(s)}
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                 )}
 
-                <Card.Footer className="bg-white text-muted small d-flex justify-content-between flex-wrap gap-2">
-                    <span>
-                        Показано: <strong>{filteredSpecialties.length}</strong> з{' '}
-                        <strong>{specialties.length}</strong>
-                    </span>
-                    <span>
-                        {actor.isSuperAdmin
-                            ? 'ОП — кількість активних освітніх програм спеціальності'
-                            : 'ОП — кількість активних освітніх програм у межах вашого підрозділу'}
-                    </span>
+                <Card.Footer className="bg-white text-muted small">
+                    <div ref={specialtiesSentinelRef} />
+                    <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <span>
+                            Показано: <strong>{visibleSpecialties.length}</strong> із{' '}
+                            <strong>{filteredSpecialties.length}</strong>
+                            {filteredSpecialties.length !== specialties.length && (
+                                <> (усього: {specialties.length})</>
+                            )}
+                        </span>
+                        {hasMoreSpecialties ? (
+                            <Button
+                                size="sm"
+                                variant="outline-secondary"
+                                onClick={loadMoreSpecialties}
+                            >
+                                Показати ще {nextSpecialtiesBatchSize} (залишилось{' '}
+                                {remainingSpecialtiesCount})
+                            </Button>
+                        ) : (
+                            <span>
+                                {actor.isSuperAdmin
+                                    ? 'ОП — кількість активних освітніх програм спеціальності'
+                                    : 'ОП — кількість активних освітніх програм у межах вашого підрозділу'}
+                            </span>
+                        )}
+                    </div>
                 </Card.Footer>
             </Card>
 

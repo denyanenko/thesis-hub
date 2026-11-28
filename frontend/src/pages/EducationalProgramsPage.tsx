@@ -9,7 +9,6 @@ import Card from 'react-bootstrap/Card';
 import Col from 'react-bootstrap/Col';
 import Container from 'react-bootstrap/Container';
 import Form from 'react-bootstrap/Form';
-import InputGroup from 'react-bootstrap/InputGroup';
 import Row from 'react-bootstrap/Row';
 import Spinner from 'react-bootstrap/Spinner';
 import Table from 'react-bootstrap/Table';
@@ -28,10 +27,16 @@ import {
 import { GROUPS_KEY } from '../api/groups';
 import { ORG_TREE_KEY, fetchOrgUnitsTree, type OrgUnitTreeItem } from '../api/orgUnits';
 import { SPECIALTIES_KEY } from '../api/specialties';
+import SearchInput from '../components/SearchInput';
 import EducationalProgramFormModal from '../components/educational-programs/EducationalProgramFormModal';
 import ReplaceEducationalProgramModal from '../components/educational-programs/ReplaceEducationalProgramModal';
 import ConfirmEducationalProgramActionModal from '../components/educational-programs/ConfirmEducationalProgramActionModal';
+import SearchableTargetSelect, {
+    type SelectOptionItem,
+} from '../components/invitations/SearchableTargetSelect';
 import { getSpecialtyCodeStyle } from '../components/specialties/branchColors';
+import { useIsDesktop } from '../hooks/useMediaQuery';
+import { useProgressiveList } from '../hooks/useProgressiveList';
 
 type StatusFilter = 'active' | 'all' | 'inactive' | 'replaced';
 
@@ -103,6 +108,7 @@ function formatDateUk(iso: string | null): string | null {
 
 export default function EducationalProgramsPage() {
     const queryClient = useQueryClient();
+    const isDesktop = useIsDesktop();
     const [searchParams, setSearchParams] = useSearchParams();
 
     const statusFilter = parseStatusFilter(searchParams.get('status'));
@@ -112,12 +118,10 @@ export default function EducationalProgramsPage() {
     const specialtyFilterId = parsePositiveInt(searchParams.get('specialtyId'));
     const searchQuery = searchParams.get('q') ?? '';
 
-    const departmentFilter = departmentFilterId !== null ? String(departmentFilterId) : 'ALL';
-    const specialtyFilter = specialtyFilterId !== null ? String(specialtyFilterId) : 'ALL';
-
     const [successMessage, setSuccessMessage] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const [activatingId, setActivatingId] = useState<number | null>(null);
+    const [searchResetNonce, setSearchResetNonce] = useState(0);
 
     const [formModal, setFormModal] = useState<FormModalState>(null);
     const [replacingProgram, setReplacingProgram] = useState<EducationalProgramItem | null>(null);
@@ -153,24 +157,27 @@ export default function EducationalProgramsPage() {
 
     const setDepartmentFilter = (nextDepartment: string) => {
         updateSearchParams((next) => {
-            if (nextDepartment === 'ALL') next.delete('departmentId');
+            if (!nextDepartment || nextDepartment === 'ALL') next.delete('departmentId');
             else next.set('departmentId', nextDepartment);
         });
     };
 
     const setSpecialtyFilter = (nextSpecialty: string) => {
         updateSearchParams((next) => {
-            if (nextSpecialty === 'ALL') next.delete('specialtyId');
+            if (!nextSpecialty || nextSpecialty === 'ALL') next.delete('specialtyId');
             else next.set('specialtyId', nextSpecialty);
         });
     };
 
-    const setSearchQuery = (nextQuery: string) => {
-        updateSearchParams((next) => {
-            if (!nextQuery) next.delete('q');
-            else next.set('q', nextQuery);
-        });
-    };
+    const setSearchQuery = useCallback(
+        (nextQuery: string) => {
+            updateSearchParams((next) => {
+                if (!nextQuery) next.delete('q');
+                else next.set('q', nextQuery);
+            });
+        },
+        [updateSearchParams],
+    );
 
     const clearUnitFilter = () => {
         updateSearchParams((next) => {
@@ -179,6 +186,7 @@ export default function EducationalProgramsPage() {
     };
 
     const resetAllFilters = () => {
+        setSearchResetNonce((prev) => prev + 1);
         setSearchParams(new URLSearchParams(), { replace: true });
     };
 
@@ -198,9 +206,35 @@ export default function EducationalProgramsPage() {
     const activeSpecialties = useMemo(() => data?.activeSpecialties ?? [], [data]);
     const actor = data?.actor;
 
+    const programSearchIndex = useMemo(() => {
+        const map = new Map<number, string>();
+        for (const p of programs) {
+            map.set(
+                p.id,
+                [
+                    p.name,
+                    p.specialty.code,
+                    p.specialty.name,
+                    p.department.name,
+                    p.department.shortName ?? '',
+                    p.department.parentName ?? '',
+                    p.department.parentShortName ?? '',
+                    p.replacedBy?.name ?? '',
+                    ...p.replacedFrom.map((prev) => prev.name),
+                ]
+                    .join(' ')
+                    .toLowerCase(),
+            );
+        }
+        return map;
+    }, [programs]);
+
     const { scopedUnit, unitSubtreeDepartmentIds } = useMemo(() => {
         if (unitFilterId === null || !orgTreeData?.units) {
-            return { scopedUnit: null as OrgUnitTreeItem | null, unitSubtreeDepartmentIds: null as Set<number> | null };
+            return {
+                scopedUnit: null as OrgUnitTreeItem | null,
+                unitSubtreeDepartmentIds: null as Set<number> | null,
+            };
         }
         const byId = new Map<number, OrgUnitTreeItem>();
         const childrenByParent = new Map<number, OrgUnitTreeItem[]>();
@@ -256,6 +290,22 @@ export default function EducationalProgramsPage() {
         });
     }, [programs, availableDepartments, departmentFilterId, unitSubtreeDepartmentIds]);
 
+    const departmentSelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const dept of departmentOptions) {
+            const val = String(dept.id);
+            const label = `${dept.parentShortName ? `[${dept.parentShortName}] ` : ''}${dept.shortName ? `${dept.shortName} — ` : ''}${dept.name}`;
+            options.push({
+                value: val,
+                label,
+                searchText: `${dept.parentShortName ?? ''} ${dept.parentName ?? ''} ${dept.shortName ?? ''} ${dept.name}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [departmentOptions]);
+
     const specialtyOptions = useMemo(() => {
         const map = new Map<number, ProgramSpecialtyRef>();
         for (const p of programs) {
@@ -269,6 +319,22 @@ export default function EducationalProgramsPage() {
             a.code.localeCompare(b.code, 'uk', { numeric: true, sensitivity: 'base' }),
         );
     }, [programs, activeSpecialties, specialtyFilterId]);
+
+    const specialtySelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const s of specialtyOptions) {
+            const val = String(s.id);
+            const label = `${s.code} — ${s.name}`;
+            options.push({
+                value: val,
+                label,
+                searchText: `${s.code} ${s.name}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [specialtyOptions]);
 
     const selectedDepartmentObj = useMemo(
         () =>
@@ -289,7 +355,7 @@ export default function EducationalProgramsPage() {
     );
 
     const contextPrograms = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
+        const tokens = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
         return programs.filter((p) => {
             if (unitSubtreeDepartmentIds && !unitSubtreeDepartmentIds.has(p.orgUnitId)) {
                 return false;
@@ -302,27 +368,16 @@ export default function EducationalProgramsPage() {
                 return false;
             }
 
-            if (q) {
-                const haystack = [
-                    p.name,
-                    p.specialty.code,
-                    p.specialty.name,
-                    p.department.name,
-                    p.department.shortName ?? '',
-                    p.department.parentName ?? '',
-                    p.department.parentShortName ?? '',
-                    p.replacedBy?.name ?? '',
-                    ...p.replacedFrom.map((prev) => prev.name),
-                ]
-                    .join(' ')
-                    .toLowerCase();
-                if (!haystack.includes(q)) return false;
+            if (tokens.length > 0) {
+                const haystack = programSearchIndex.get(p.id) ?? '';
+                if (!tokens.every((token) => haystack.includes(token))) return false;
             }
 
             return true;
         });
     }, [
         programs,
+        programSearchIndex,
         unitSubtreeDepartmentIds,
         degreeFilter,
         departmentFilterId,
@@ -353,6 +408,15 @@ export default function EducationalProgramsPage() {
             return true;
         });
     }, [contextPrograms, statusFilter]);
+
+    const {
+        visibleItems: visiblePrograms,
+        hasMore: hasMorePrograms,
+        remainingCount: remainingProgramsCount,
+        nextBatchSize: nextProgramsBatchSize,
+        loadMore: loadMorePrograms,
+        sentinelRef: programsSentinelRef,
+    } = useProgressiveList(filteredPrograms, { initialCount: 50, step: 50 });
 
     const hasActiveDepartments = useMemo(
         () => availableDepartments.some((d) => d.isActive),
@@ -546,6 +610,15 @@ export default function EducationalProgramsPage() {
 
         return (
             <div className="d-flex flex-wrap gap-1 justify-content-lg-end">
+                <Link
+                    to={`/admin/users?role=student&programId=${p.id}`}
+                    className="btn btn-outline-primary btn-sm"
+                    title={`Перейти до студентів освітньої програми «${p.name}»`}
+                >
+                    <i className="bi bi-people" />
+                    <span className="d-lg-none ms-1">Студенти</span>
+                </Link>
+
                 <Button
                     size="sm"
                     variant="outline-secondary"
@@ -841,65 +914,46 @@ export default function EducationalProgramsPage() {
                         </Col>
 
                         <Col xs={12} sm={6} md={4} xl={2}>
-                            <Form.Select
-                                size="sm"
-                                aria-label="Фільтр за спеціальністю"
-                                value={specialtyFilter}
-                                onChange={(e) => setSpecialtyFilter(e.target.value)}
-                            >
-                                <option value="ALL">Усі спеціальності</option>
-                                {specialtyOptions.map((s) => (
-                                    <option key={s.id} value={String(s.id)}>
-                                        {s.code} — {s.name}
-                                    </option>
-                                ))}
-                            </Form.Select>
+                            <SearchableTargetSelect
+                                options={specialtySelectData.options}
+                                optionLabels={specialtySelectData.labels}
+                                value={specialtyFilterId !== null ? String(specialtyFilterId) : ''}
+                                placeholder="Усі спеціальності"
+                                allowClear
+                                clearLabel="Усі спеціальності"
+                                ariaLabel="Фільтр за спеціальністю"
+                                onChange={(val) => setSpecialtyFilter(val || 'ALL')}
+                            />
                         </Col>
 
                         <Col xs={12} md={4} xl={3}>
-                            <InputGroup size="sm">
-                                <InputGroup.Text>
-                                    <i className="bi bi-search" />
-                                </InputGroup.Text>
-                                <Form.Control
-                                    type="search"
-                                    placeholder="Пошук за назвою, кафедрою…"
-                                    value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
-                                />
-                                {searchQuery && (
-                                    <Button
-                                        variant="outline-secondary"
-                                        onClick={() => setSearchQuery('')}
-                                        aria-label="Очистити пошук"
-                                    >
-                                        <i className="bi bi-x-lg" />
-                                    </Button>
-                                )}
-                            </InputGroup>
+                            <SearchInput
+                                key={searchResetNonce}
+                                size="sm"
+                                value={searchQuery}
+                                onCommit={setSearchQuery}
+                                delayMs={260}
+                                placeholder="Пошук за назвою, кафедрою…"
+                                ariaLabel="Пошук освітніх програм"
+                            />
                         </Col>
 
                         {(departmentOptions.length > 1 || departmentFilterId !== null) && (
                             <Col xs={12} md={6} lg={5}>
-                                <Form.Select
-                                    size="sm"
-                                    aria-label="Фільтр за кафедрою"
-                                    value={departmentFilter}
-                                    onChange={(e) => setDepartmentFilter(e.target.value)}
-                                >
-                                    <option value="ALL">
-                                        Усі кафедри ({departmentOptions.length})
-                                    </option>
-                                    {departmentOptions.map((dept) => (
-                                        <option key={dept.id} value={String(dept.id)}>
-                                            {dept.parentShortName
-                                                ? `[${dept.parentShortName}] `
-                                                : ''}
-                                            {dept.shortName ? `${dept.shortName} — ` : ''}
-                                            {dept.name}
-                                        </option>
-                                    ))}
-                                </Form.Select>
+                                <SearchableTargetSelect
+                                    options={departmentSelectData.options}
+                                    optionLabels={departmentSelectData.labels}
+                                    value={
+                                        departmentFilterId !== null
+                                            ? String(departmentFilterId)
+                                            : ''
+                                    }
+                                    placeholder={`Усі кафедри (${departmentOptions.length})`}
+                                    allowClear
+                                    clearLabel={`Усі кафедри (${departmentOptions.length})`}
+                                    ariaLabel="Фільтр за кафедрою"
+                                    onChange={(val) => setDepartmentFilter(val || 'ALL')}
+                                />
                             </Col>
                         )}
                     </Row>
@@ -929,149 +983,168 @@ export default function EducationalProgramsPage() {
                         )}
                     </Card.Body>
                 ) : (
-                    <>
-                        {/* Десктопна таблиця */}
-                        <div className="d-none d-lg-block table-responsive">
-                            <Table hover className="mb-0 align-middle">
-                                <thead className="table-light">
-                                    <tr>
-                                        <th style={{ width: '105px' }}>Спец.</th>
-                                        <th>Освітня програма</th>
-                                        <th style={{ width: '115px' }}>Рівень</th>
-                                        <th style={{ width: '210px' }}>Кафедра</th>
-                                        <th style={{ width: '115px' }}>Статус</th>
-                                        <th style={{ width: '85px' }} className="text-center">
-                                            Групи
-                                        </th>
-                                        <th style={{ width: '185px' }} className="text-end">
-                                            Дії
-                                        </th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {filteredPrograms.map((p) => (
-                                        <tr
-                                            key={p.id}
-                                            className={p.isActive ? undefined : 'table-light'}
-                                        >
-                                            <td>{renderSpecialtyBadgeLink(p)}</td>
-                                            <td>
-                                                <div
-                                                    className={
-                                                        p.isActive
-                                                            ? 'fw-medium specialty-name'
-                                                            : 'text-muted specialty-name'
-                                                    }
-                                                >
-                                                    {p.name}
-                                                </div>
-                                                <div className="small text-muted">
-                                                    {p.specialty.name}
-                                                    {!p.specialty.isActive && (
-                                                        <span className="ms-1 text-warning-emphasis">
-                                                            (спеціальність неактивна)
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                {renderSuccessionMeta(p)}
-                                            </td>
-                                            <td>{renderDegreeBadge(p.degreeLevel)}</td>
-                                            <td>
-                                                <div className="small fw-medium specialty-name">
-                                                    <Link
-                                                        to={`/admin/org-structure?unitId=${p.department.id}${
-                                                            !p.department.isActive
-                                                                ? '&includeInactive=1'
-                                                                : ''
-                                                        }`}
-                                                        className="entity-link"
-                                                        title="Відкрити кафедру в організаційній структурі"
-                                                    >
-                                                        {p.department.shortName ??
-                                                            p.department.name}
-                                                    </Link>
-                                                </div>
-                                                <div className="small text-muted specialty-name">
-                                                    {p.department.parentShortName
-                                                        ? `${p.department.parentShortName} · `
-                                                        : ''}
-                                                    {p.department.shortName
-                                                        ? p.department.name
-                                                        : (p.department.parentName ?? '')}
-                                                </div>
-                                            </td>
-                                            <td>{renderStatusBadge(p)}</td>
-                                            <td className="text-center">
-                                                {renderGroupsCountLink(p, false)}
-                                            </td>
-                                            <td className="text-end">{renderActions(p)}</td>
+                    <div>
+                        {isDesktop ? (
+                            /* Десктопна таблиця */
+                            <div className="table-responsive">
+                                <Table hover className="mb-0 align-middle">
+                                    <thead className="table-light">
+                                        <tr>
+                                            <th style={{ width: '105px' }}>Спец.</th>
+                                            <th>Освітня програма</th>
+                                            <th style={{ width: '115px' }}>Рівень</th>
+                                            <th style={{ width: '210px' }}>Кафедра</th>
+                                            <th style={{ width: '115px' }}>Статус</th>
+                                            <th style={{ width: '85px' }} className="text-center">
+                                                Групи
+                                            </th>
+                                            <th style={{ width: '215px' }} className="text-end">
+                                                Дії
+                                            </th>
                                         </tr>
-                                    ))}
-                                </tbody>
-                            </Table>
-                        </div>
-
-                        {/* Мобільний / планшетний список карток */}
-                        <div className="d-lg-none">
-                            {filteredPrograms.map((p) => (
-                                <div
-                                    key={p.id}
-                                    className={`p-3 border-bottom ${p.isActive ? '' : 'bg-light'}`}
-                                >
-                                    <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
-                                        <div className="d-flex align-items-center gap-2 flex-wrap">
-                                            {renderSpecialtyBadgeLink(p)}
-                                            {renderDegreeBadge(p.degreeLevel)}
-                                            {renderStatusBadge(p)}
-                                        </div>
-                                        {renderGroupsCountLink(p, true)}
-                                    </div>
-
+                                    </thead>
+                                    <tbody>
+                                        {visiblePrograms.map((p) => (
+                                            <tr
+                                                key={p.id}
+                                                className={p.isActive ? undefined : 'table-light'}
+                                            >
+                                                <td>{renderSpecialtyBadgeLink(p)}</td>
+                                                <td>
+                                                    <div
+                                                        className={
+                                                            p.isActive
+                                                                ? 'fw-medium specialty-name'
+                                                                : 'text-muted specialty-name'
+                                                        }
+                                                    >
+                                                        {p.name}
+                                                    </div>
+                                                    <div className="small text-muted">
+                                                        {p.specialty.name}
+                                                        {!p.specialty.isActive && (
+                                                            <span className="ms-1 text-warning-emphasis">
+                                                                (спеціальність неактивна)
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    {renderSuccessionMeta(p)}
+                                                </td>
+                                                <td>{renderDegreeBadge(p.degreeLevel)}</td>
+                                                <td>
+                                                    <div className="small fw-medium specialty-name">
+                                                        <Link
+                                                            to={`/admin/org-structure?unitId=${p.department.id}${
+                                                                !p.department.isActive
+                                                                    ? '&includeInactive=1'
+                                                                    : ''
+                                                            }`}
+                                                            className="entity-link"
+                                                            title="Відкрити кафедру в організаційній структурі"
+                                                        >
+                                                            {p.department.shortName ??
+                                                                p.department.name}
+                                                        </Link>
+                                                    </div>
+                                                    <div className="small text-muted specialty-name">
+                                                        {p.department.parentShortName
+                                                            ? `${p.department.parentShortName} · `
+                                                            : ''}
+                                                        {p.department.shortName
+                                                            ? p.department.name
+                                                            : (p.department.parentName ?? '')}
+                                                    </div>
+                                                </td>
+                                                <td>{renderStatusBadge(p)}</td>
+                                                <td className="text-center">
+                                                    {renderGroupsCountLink(p, false)}
+                                                </td>
+                                                <td className="text-end">{renderActions(p)}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </Table>
+                            </div>
+                        ) : (
+                            /* Мобільний / планшетний список карток */
+                            <div>
+                                {visiblePrograms.map((p) => (
                                     <div
-                                        className={`specialty-name ${
-                                            p.isActive ? 'fw-medium' : 'text-muted'
-                                        }`}
+                                        key={p.id}
+                                        className={`p-3 border-bottom ${p.isActive ? '' : 'bg-light'}`}
                                     >
-                                        {p.name}
-                                    </div>
+                                        <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
+                                            <div className="d-flex align-items-center gap-2 flex-wrap">
+                                                {renderSpecialtyBadgeLink(p)}
+                                                {renderDegreeBadge(p.degreeLevel)}
+                                                {renderStatusBadge(p)}
+                                            </div>
+                                            {renderGroupsCountLink(p, true)}
+                                        </div>
 
-                                    <div className="small text-muted mt-1">
-                                        {p.specialty.name}
-                                    </div>
-
-                                    <div className="small text-muted mt-1">
-                                        <i className="bi bi-building me-1" />
-                                        {p.department.parentShortName
-                                            ? `${p.department.parentShortName} → `
-                                            : ''}
-                                        <Link
-                                            to={`/admin/org-structure?unitId=${p.department.id}${
-                                                !p.department.isActive ? '&includeInactive=1' : ''
+                                        <div
+                                            className={`specialty-name ${
+                                                p.isActive ? 'fw-medium' : 'text-muted'
                                             }`}
-                                            className="entity-link"
-                                            title="Відкрити кафедру в організаційній структурі"
                                         >
-                                            {p.department.shortName
-                                                ? `${p.department.shortName} (${p.department.name})`
-                                                : p.department.name}
-                                        </Link>
+                                            {p.name}
+                                        </div>
+
+                                        <div className="small text-muted mt-1">
+                                            {p.specialty.name}
+                                        </div>
+
+                                        <div className="small text-muted mt-1">
+                                            <i className="bi bi-building me-1" />
+                                            {p.department.parentShortName
+                                                ? `${p.department.parentShortName} → `
+                                                : ''}
+                                            <Link
+                                                to={`/admin/org-structure?unitId=${p.department.id}${
+                                                    !p.department.isActive ? '&includeInactive=1' : ''
+                                                }`}
+                                                className="entity-link"
+                                                title="Відкрити кафедру в організаційній структурі"
+                                            >
+                                                {p.department.shortName
+                                                    ? `${p.department.shortName} (${p.department.name})`
+                                                    : p.department.name}
+                                            </Link>
+                                        </div>
+
+                                        {renderSuccessionMeta(p)}
+
+                                        <div className="mt-2 pt-2 border-top">{renderActions(p)}</div>
                                     </div>
-
-                                    {renderSuccessionMeta(p)}
-
-                                    <div className="mt-2 pt-2 border-top">{renderActions(p)}</div>
-                                </div>
-                            ))}
-                        </div>
-                    </>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                 )}
 
-                <Card.Footer className="bg-white text-muted small d-flex justify-content-between flex-wrap gap-2">
-                    <span>
-                        Показано: <strong>{filteredPrograms.length}</strong> з{' '}
-                        <strong>{programs.length}</strong>
-                    </span>
-                    <span>Групи — кількість активних академічних груп освітньої програми</span>
+                <Card.Footer className="bg-white text-muted small">
+                    <div ref={programsSentinelRef} />
+                    <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <span>
+                            Показано: <strong>{visiblePrograms.length}</strong> із{' '}
+                            <strong>{filteredPrograms.length}</strong>
+                            {filteredPrograms.length !== programs.length && (
+                                <> (усього: {programs.length})</>
+                            )}
+                        </span>
+                        {hasMorePrograms ? (
+                            <Button
+                                size="sm"
+                                variant="outline-secondary"
+                                onClick={loadMorePrograms}
+                            >
+                                Показати ще {nextProgramsBatchSize} (залишилось{' '}
+                                {remainingProgramsCount})
+                            </Button>
+                        ) : (
+                            <span>Групи — кількість активних академічних груп освітньої програми</span>
+                        )}
+                    </div>
                 </Card.Footer>
             </Card>
 
