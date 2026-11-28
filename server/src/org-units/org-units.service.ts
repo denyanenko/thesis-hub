@@ -10,9 +10,11 @@ import { DRIZZLE, type DrizzleDB } from '../database/database.module.js';
 import {
   admins,
   educationalPrograms,
+  groups,
   orgUnitAllowedChildren,
   orgUnitHierarchyRules,
   orgUnits,
+  students,
   supervisors,
 } from '../database/schema.js';
 import { OrgScopeService } from './org-scope.service.js';
@@ -85,7 +87,9 @@ export class OrgUnitsService {
         actor.orgUnitId!,
       );
       scopeIds = visible.scopeIds;
-      const visibleIds = [...new Set([...visible.scopeIds, ...visible.ancestorIds])];
+      const visibleIds = [
+        ...new Set([...visible.scopeIds, ...visible.ancestorIds]),
+      ];
 
       if (visibleIds.length === 0) {
         return { actor, units: [], hierarchyRules };
@@ -111,6 +115,8 @@ export class OrgUnitsService {
       allowedChildrenRows,
       childrenCountsRows,
       programsCountsRows,
+      groupsCountsRows,
+      studentsCountsRows,
       supervisorsCountsRows,
       adminsCountsRows,
     ] = await Promise.all([
@@ -138,6 +144,32 @@ export class OrgUnitsService {
         .groupBy(educationalPrograms.orgUnitId),
       this.db
         .select({
+          orgUnitId: educationalPrograms.orgUnitId,
+          total: sql<number>`count(*)::int`,
+          active: sql<number>`count(*) filter (where ${groups.isActive})::int`,
+        })
+        .from(groups)
+        .innerJoin(
+          educationalPrograms,
+          eq(groups.educationalProgramId, educationalPrograms.id),
+        )
+        .where(inArray(educationalPrograms.orgUnitId, unitIds))
+        .groupBy(educationalPrograms.orgUnitId),
+      this.db
+        .select({
+          orgUnitId: educationalPrograms.orgUnitId,
+          total: sql<number>`count(*)::int`,
+        })
+        .from(students)
+        .innerJoin(groups, eq(students.groupId, groups.id))
+        .innerJoin(
+          educationalPrograms,
+          eq(groups.educationalProgramId, educationalPrograms.id),
+        )
+        .where(inArray(educationalPrograms.orgUnitId, unitIds))
+        .groupBy(educationalPrograms.orgUnitId),
+      this.db
+        .select({
           orgUnitId: supervisors.orgUnitId,
           total: sql<number>`count(*)::int`,
         })
@@ -161,7 +193,10 @@ export class OrgUnitsService {
       allowedByUnit.set(row.orgUnitId, list);
     }
 
-    const childrenCountMap = new Map<number, { total: number; active: number }>();
+    const childrenCountMap = new Map<
+      number,
+      { total: number; active: number }
+    >();
     for (const row of childrenCountsRows) {
       if (row.parentId !== null) {
         childrenCountMap.set(row.parentId, {
@@ -171,12 +206,28 @@ export class OrgUnitsService {
       }
     }
 
-    const programsCountMap = new Map<number, { total: number; active: number }>();
+    const programsCountMap = new Map<
+      number,
+      { total: number; active: number }
+    >();
     for (const row of programsCountsRows) {
       programsCountMap.set(row.orgUnitId, {
         total: Number(row.total),
         active: Number(row.active),
       });
+    }
+
+    const groupsCountMap = new Map<number, { total: number; active: number }>();
+    for (const row of groupsCountsRows) {
+      groupsCountMap.set(row.orgUnitId, {
+        total: Number(row.total),
+        active: Number(row.active),
+      });
+    }
+
+    const studentsCountMap = new Map<number, number>();
+    for (const row of studentsCountsRows) {
+      studentsCountMap.set(row.orgUnitId, Number(row.total));
     }
 
     const supervisorsCountMap = new Map<number, number>();
@@ -211,11 +262,18 @@ export class OrgUnitsService {
           total: 0,
           active: 0,
         };
+        const groupStats = groupsCountMap.get(unit.id) ?? {
+          total: 0,
+          active: 0,
+        };
         const counts: OrgUnitCounts = {
           children: childStats.total,
           activeChildren: childStats.active,
           programs: programStats.total,
           activePrograms: programStats.active,
+          groups: groupStats.total,
+          activeGroups: groupStats.active,
+          students: studentsCountMap.get(unit.id) ?? 0,
           supervisors: supervisorsCountMap.get(unit.id) ?? 0,
           admins: adminsCountMap.get(unit.id) ?? 0,
         };
@@ -286,10 +344,7 @@ export class OrgUnitsService {
       }
     }
 
-    await this.assertHierarchyPlacementAllowed(
-      dto.unitType,
-      parent ?? null,
-    );
+    await this.assertHierarchyPlacementAllowed(dto.unitType, parent ?? null);
 
     try {
       const [created] = await this.db

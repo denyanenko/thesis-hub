@@ -100,7 +100,10 @@ export default function OrgUnitDetailsPanel({
         if (unit.unitType === 'department') {
             return {
                 activePrograms: unit.counts.activePrograms,
+                activeGroups: unit.counts.activeGroups,
+                students: unit.counts.students,
                 supervisors: unit.counts.supervisors,
+                admins: unit.counts.admins,
                 descendantDepartments: 0,
             };
         }
@@ -115,7 +118,10 @@ export default function OrgUnitDetailsPanel({
         }
 
         let activePrograms = unit.inScope ? unit.counts.activePrograms : 0;
+        let activeGroups = unit.inScope ? unit.counts.activeGroups : 0;
+        let students = unit.inScope ? unit.counts.students : 0;
         let supervisors = unit.inScope ? unit.counts.supervisors : 0;
+        let admins = unit.inScope ? unit.counts.admins : 0;
         let descendantDepartments = 0;
 
         const queue: number[] = [unit.id];
@@ -129,17 +135,30 @@ export default function OrgUnitDetailsPanel({
                 visited.add(child.id);
                 if (child.inScope) {
                     supervisors += child.counts.supervisors;
+                    admins += child.counts.admins;
                     if (child.unitType === 'department') {
                         descendantDepartments += 1;
                         activePrograms += child.counts.activePrograms;
+                        activeGroups += child.counts.activeGroups;
+                        students += child.counts.students;
                     }
                 }
                 queue.push(child.id);
             }
         }
 
-        return { activePrograms, supervisors, descendantDepartments };
+        return {
+            activePrograms,
+            activeGroups,
+            students,
+            supervisors,
+            admins,
+            descendantDepartments,
+        };
     }, [allUnits, unit]);
+
+    const hasDepartmentScope =
+        unit.unitType === 'department' || subtreeStats.descendantDepartments > 0;
 
     const programsTile = useMemo(() => {
         if (unit.unitType === 'department') {
@@ -171,6 +190,82 @@ export default function OrgUnitDetailsPanel({
                 : 'Освітні програми привʼязуються до кафедр',
         };
     }, [subtreeStats, unit]);
+
+    const groupsTile = useMemo(() => {
+        if (unit.unitType === 'department') {
+            const count = subtreeStats.activeGroups;
+            const to = unit.inScope
+                ? `/admin/groups?departmentId=${unit.id}`
+                : null;
+            return {
+                count,
+                to,
+                title: to
+                    ? `Перейти до активних академічних груп кафедри (${count})`
+                    : 'Активні академічні групи кафедри',
+            };
+        }
+
+        const to =
+            unit.inScope && subtreeStats.descendantDepartments > 0
+                ? `/admin/groups?unitId=${unit.id}`
+                : null;
+
+        return {
+            count: subtreeStats.activeGroups,
+            to,
+            title: to
+                ? `Перейти до активних академічних груп підпорядкованих кафедр (${subtreeStats.activeGroups})`
+                : 'Академічні групи привʼязуються до освітніх програм кафедр',
+        };
+    }, [subtreeStats, unit]);
+
+    const studentsTile = useMemo(() => {
+        const to =
+            unit.inScope && hasDepartmentScope
+                ? `/admin/users?role=student&unitId=${unit.id}`
+                : null;
+        return {
+            count: subtreeStats.students,
+            to,
+            title: to
+                ? unit.unitType === 'department'
+                    ? `Перейти до студентів кафедри (${subtreeStats.students})`
+                    : `Перейти до студентів цього підрозділу (${subtreeStats.students})`
+                : 'Студенти підрозділу',
+        };
+    }, [subtreeStats.students, hasDepartmentScope, unit]);
+
+    const supervisorsTile = useMemo(() => {
+        const to =
+            unit.inScope && hasDepartmentScope
+                ? `/admin/users?role=supervisor&unitId=${unit.id}`
+                : null;
+        return {
+            count: subtreeStats.supervisors,
+            to,
+            title: to
+                ? unit.unitType === 'department'
+                    ? `Перейти до наукових керівників кафедри (${subtreeStats.supervisors})`
+                    : `Перейти до наукових керівників підпорядкованих кафедр (${subtreeStats.supervisors})`
+                : 'Наукові керівники підрозділу',
+        };
+    }, [subtreeStats.supervisors, hasDepartmentScope, unit]);
+
+    const adminsTile = useMemo(() => {
+        const to = unit.inScope
+            ? `/admin/users?role=admin&unitId=${unit.id}`
+            : null;
+        return {
+            count: subtreeStats.admins,
+            to,
+            title: to
+                ? unit.unitType === 'department'
+                    ? `Перейти до адміністраторів кафедри (${subtreeStats.admins})`
+                    : `Перейти до адміністраторів підрозділу та його піддерева (${subtreeStats.admins})`
+                : 'Адміністратори підрозділу',
+        };
+    }, [subtreeStats.admins, unit]);
 
     const rulesDirty = useMemo(() => {
         if (useGlobal) return unit.allowedChildTypes !== null;
@@ -230,6 +325,40 @@ export default function OrgUnitDetailsPanel({
 
     const canAddChild =
         unit.canEdit && unit.isActive && unit.effectiveAllowedChildTypes.length > 0;
+
+    const renderStatTile = (
+        label: string,
+        tile: { count: number; to: string | null; title: string },
+    ) =>
+        tile.to ? (
+            <Link
+                to={tile.to}
+                className="org-stat-link border rounded p-2 text-center bg-light h-100"
+                title={tile.title}
+            >
+                <div className="fw-semibold text-primary">
+                    {tile.count.toLocaleString('uk-UA')}
+                    <i
+                        className="bi bi-arrow-up-right ms-1"
+                        style={{ fontSize: '0.7rem' }}
+                        aria-hidden="true"
+                    />
+                </div>
+                <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                    {label}
+                </div>
+            </Link>
+        ) : (
+            <div
+                className="border rounded p-2 text-center bg-light h-100"
+                title={tile.title}
+            >
+                <div className="fw-semibold">{tile.count.toLocaleString('uk-UA')}</div>
+                <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                    {label}
+                </div>
+            </div>
+        );
 
     return (
         <div className="d-flex flex-column gap-3">
@@ -296,7 +425,7 @@ export default function OrgUnitDetailsPanel({
 
                     <Row className="g-2 mb-3">
                         {showChildrenTile && (
-                            <Col xs={6} sm={3}>
+                            <Col xs={6} sm={4}>
                                 <div className="border rounded p-2 text-center bg-light h-100">
                                     <div className="fw-semibold">{unit.counts.children}</div>
                                     <div className="text-muted" style={{ fontSize: '0.75rem' }}>
@@ -305,62 +434,20 @@ export default function OrgUnitDetailsPanel({
                                 </div>
                             </Col>
                         )}
-                        <Col xs={6} sm={showChildrenTile ? 3 : 4}>
-                            {programsTile.to ? (
-                                <Link
-                                    to={programsTile.to}
-                                    className="org-stat-link border rounded p-2 text-center bg-light h-100"
-                                    title={programsTile.title}
-                                >
-                                    <div className="fw-semibold text-primary">
-                                        {programsTile.count}
-                                        <i
-                                            className="bi bi-arrow-up-right ms-1"
-                                            style={{ fontSize: '0.7rem' }}
-                                            aria-hidden="true"
-                                        />
-                                    </div>
-                                    <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                                        Освітні програми
-                                    </div>
-                                </Link>
-                            ) : (
-                                <div
-                                    className="border rounded p-2 text-center bg-light h-100"
-                                    title={programsTile.title}
-                                >
-                                    <div className="fw-semibold">{programsTile.count}</div>
-                                    <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                                        Освітні програми
-                                    </div>
-                                </div>
-                            )}
+                        <Col xs={6} sm={4}>
+                            {renderStatTile('Освітні програми', programsTile)}
                         </Col>
-                        <Col xs={6} sm={showChildrenTile ? 3 : 4}>
-                            <div
-                                className="border rounded p-2 text-center bg-light h-100"
-                                title={
-                                    unit.unitType === 'department'
-                                        ? 'Наукові керівники кафедри'
-                                        : 'Усі наукові керівники підпорядкованих підрозділів'
-                                }
-                            >
-                                <div className="fw-semibold">{subtreeStats.supervisors}</div>
-                                <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                                    Керівники
-                                </div>
-                            </div>
+                        <Col xs={6} sm={4}>
+                            {renderStatTile('Групи', groupsTile)}
                         </Col>
-                        <Col xs={showChildrenTile ? 6 : 12} sm={showChildrenTile ? 3 : 4}>
-                            <div
-                                className="border rounded p-2 text-center bg-light h-100"
-                                title="Адміністратори цього підрозділу"
-                            >
-                                <div className="fw-semibold">{unit.counts.admins}</div>
-                                <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                                    Адміни
-                                </div>
-                            </div>
+                        <Col xs={6} sm={4}>
+                            {renderStatTile('Студенти', studentsTile)}
+                        </Col>
+                        <Col xs={6} sm={4}>
+                            {renderStatTile('Керівники', supervisorsTile)}
+                        </Col>
+                        <Col xs={showChildrenTile ? 6 : 12} sm={4}>
+                            {renderStatTile('Адміни', adminsTile)}
                         </Col>
                     </Row>
 

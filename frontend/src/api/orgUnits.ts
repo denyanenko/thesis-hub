@@ -36,6 +36,9 @@ export interface OrgUnitCounts {
     activeChildren: number;
     programs: number;
     activePrograms: number;
+    groups: number;
+    activeGroups: number;
+    students: number;
     supervisors: number;
     admins: number;
 }

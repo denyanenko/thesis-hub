@@ -34,10 +34,11 @@
     "seed:specialties:prod": "node dist/database/seed-specialties.js",
     "seed:dev:admins": "nest build && node dist/database/seed-dev-admins.js",
     "seed:dev:supervisors": "nest build && node dist/database/seed-dev-supervisors.js",
-    "seed:dev:users": "nest build && node dist/database/seed-dev-admins.js && node dist/database/seed-dev-supervisors.js",
+    "seed:dev:users": "nest build && node dist/database/seed-dev-admins.js && node dist/database/seed-dev-supervisors.js && node dist/database/seed-dev-students.js",
     "seed:dev:programs": "nest build && node dist/database/seed-dev-programs.js",
     "seed:dev:groups": "nest build && node dist/database/seed-dev-groups.js",
     "seed:dev:students": "nest build && node dist/database/seed-dev-students.js",
+    "seed:dev:all": "nest build && node dist/database/seed-dev-programs.js && node dist/database/seed-dev-groups.js && node dist/database/seed-dev-admins.js && node dist/database/seed-dev-supervisors.js && node dist/database/seed-dev-students.js",
     "seed:dev:cleanup": "nest build && node dist/database/seed-dev-cleanup.js"
   },
   "dependencies": {

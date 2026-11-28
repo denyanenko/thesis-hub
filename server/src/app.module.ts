@@ -12,6 +12,7 @@ import { SpecialtiesModule } from './specialties/specialties.module.js';
 import { EducationalProgramsModule } from './educational-programs/educational-programs.module.js';
 import { GroupsModule } from './groups/groups.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
+import { UsersModule } from './users/users.module.js';
 
 @Module({
   imports: [
@@ -55,6 +56,7 @@ import { InvitationsModule } from './invitations/invitations.module.js';
     EducationalProgramsModule,
     GroupsModule,
     InvitationsModule,
+    UsersModule,
     MailModule,
   ],
   controllers: [AppController],

@@ -12,6 +12,7 @@ import OrgStructurePage from './pages/OrgStructurePage';
 import SpecialtiesPage from './pages/SpecialtiesPage';
 import EducationalProgramsPage from './pages/EducationalProgramsPage';
 import GroupsPage from './pages/GroupsPage';
+import UsersPage from './pages/UsersPage';
 import InvitationsPage from './pages/InvitationsPage';
 import AcceptInvitationPage from './pages/AcceptInvitationPage';
 import ForbiddenPage from './pages/ForbiddenPage';
@@ -48,6 +49,7 @@ export default function App() {
                         element={<EducationalProgramsPage />}
                     />
                     <Route path="admin/groups" element={<GroupsPage />} />
+                    <Route path="admin/users" element={<UsersPage />} />
                     <Route path="admin/invitations" element={<InvitationsPage />} />
                 </Route>
                 <Route path="*" element={<NotFoundPage />} />
