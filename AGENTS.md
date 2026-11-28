@@ -22,13 +22,15 @@ thesis-hub/
 │   │   ├── mail/                   # Nodemailer + шаблони листів
 │   │   ├── org-units/              # Дерево оргструктури, OrgScopeService, правила ієрархії
 │   │   ├── profile/                # Профіль поточного користувача
-│   │   └── specialties/            # Довідник спеціальностей (CRUD, перекодування/заміна, правонаступництво)
+│   │   ├── specialties/            # Довідник спеціальностей (CRUD, перекодування/заміна, правонаступництво)
+│   │   └── users/                  # Керування існуючими користувачами (студенти, керівники, адміни; фільтри, редагування, активація/деактивація, безпечне видалення)
 │   └── seed-output/                # Згенеровані dev-облікові дані (.gitignore — ніколи не комітити)
 ├── frontend/                       # Frontend: React 19 + Vite + React-Bootstrap + React Query
 │   └── src/
 │       ├── api/                    # Axios client з auto-refresh (client.ts) та API-модулі
 │       ├── auth/                   # ProtectedRoute, useAuth, useProfile
 │       ├── components/             # Спільні та доменні компоненти
+│       ├── hooks/                  # Спільні хуки (useDebouncedSearch, useProgressiveList, useMediaQuery/useIsDesktop)
 │       └── pages/                  # Сторінки маршрутів
 └── docker-compose.yml              # PostgreSQL
 ```
@@ -39,6 +41,7 @@ thesis-hub/
 
 - **Пакетний менеджер:** виключно **`pnpm`** (окремі `pnpm-lock.yaml` у `server/` та `frontend/`). Не використовувати `npm` або `yarn` і не створювати `package-lock.json`.
 - **Windows PowerShell:** за обмеженої політики виконання скриптів запускати `pnpm.cmd` замість `pnpm`.
+- **Редагування файлів (для AI-агента):** для створення та редагування файлів використовувати виключно нативні інструменти клієнта IDE (`client_edit_file` / `client_create_file`), щоб усі зміни відображалися в читабельному вбудованому diff-переглядачі WebStorm. **ЗАБОРОНЕНО** вносити зміни через MCP-інструмент `apply_patch` (`webstorm:apply_patch`).
 - **Основні команди:**
   - `server/`:
     - `pnpm start:dev` — запуск бекенду в watch-режимі (Swagger: `/api/docs`);
@@ -46,7 +49,7 @@ thesis-hub/
     - `pnpm build` — `nest build`;
     - `pnpm test` — `vitest run` (`pnpm test:e2e` для e2e);
     - `pnpm db:migrate` / `pnpm db:migrate:status` / `pnpm db:migrate:baseline` / `pnpm db:check` / `pnpm db:migrate:check`;
-    - `pnpm seed` (супер-адмін), `pnpm seed:kpi` (структура КПІ), `pnpm seed:specialties` (класифікатор спеціальностей МОН 2024), `pnpm seed:dev:admins`, `pnpm seed:dev:supervisors`, `pnpm seed:dev:users`, `pnpm seed:dev:programs`, `pnpm seed:dev:groups`, `pnpm seed:dev:students`, `pnpm seed:dev:cleanup`.
+    - `pnpm seed` (супер-адмін), `pnpm seed:kpi` (структура КПІ), `pnpm seed:specialties` (класифікатор спеціальностей МОН 2024), `pnpm seed:dev:admins`, `pnpm seed:dev:supervisors`, `pnpm seed:dev:users` (адміни + керівники + студенти), `pnpm seed:dev:programs`, `pnpm seed:dev:groups`, `pnpm seed:dev:students`, `pnpm seed:dev:all` (усі dev-сіди по порядку), `pnpm seed:dev:cleanup`.
   - `frontend/`:
     - `pnpm dev` — Vite dev-сервер;
     - `pnpm lint` — `eslint .`;
@@ -103,9 +106,10 @@ thesis-hub/
 - **HTTP та стан сервера:**
   - Усі запити до API виконуються через спільний екземпляр `http` із `src/api/client.ts` (вже налаштовані `baseURL: '/api'`, `withCredentials: true`, автоматичний refresh токена та приведення помилок до `ApiError`).
   - Кешування, завантаження та інвалідація серверних даних — через `@tanstack/react-query` з експортованими ключами запитів (`*_KEY`).
-- **UI та адаптивність:**
+- **UI, адаптивність та швидкодія великих списків:**
   - Компоненти — `react-bootstrap` + `bootstrap-icons`, додаткові стилі — у `src/index.css`.
   - Інтерфейс має бути однаково зручним на десктопі та мобільних екранах (`< 992px`, `< 576px`): уникати жорстких фіксованих ширин, довгі українські назви підрозділів/ОП мають коректно переноситися без обрізання важливого змісту.
+  - Для табличних сторінок із сотнями записів використовувати `useIsDesktop()` (не монтувати одночасно десктопну таблицю й мобільні картки), `useProgressiveList()` (порційне розгортання при скролі вниз), ізольований компонент `SearchInput` (на базі `useDebouncedSearch()` — введення тексту не перемальовує таблицю сторінки на кожну літеру й не зсуває ширину поля) та `SearchableTargetSelect` для великих довідникових фільтрів.
 - **Навігація та маршрути:**
   - Маршрути реєструються у `src/App.tsx` (захищені — через `<ProtectedRoute roles={[...]} />`).
   - Пункти верхнього меню додаються в масив `NAV_LINKS` у `src/components/Header.tsx`.
@@ -119,6 +123,10 @@ thesis-hub/
   - Наукові керівники (`supervisors`) та освітні програми (`educational_programs`) прив'язуються виключно до кафедр (`org_units.unit_type = 'department'`, що контролюється тригерами БД).
   - Нові (та активні) освітні програми можуть прив'язуватися лише до активної спеціальності (`trg_edu_program_active_specialty`).
 - **Цілісність історичних даних:** зміни у довідниках (перекодування спеціальностей, перейменування ОП чи підрозділів) не мають заднім числом переписувати дані минулих наборів і випускників — застарілі записи деактивуються (`is_active = false`, автоматичний `deactivated_at` та опціональний `deactivation_reason`) зі зв'язком `replaced_by_id` на активного правонаступника (із тригерним захистом від циклів), `created_at`/`updated_at` підтримуються тригерами БД (`touch_updated_at`), а зафіксовані архівні документи зберігають незмінний знімок атрибутів.
+- **Безпечне фізичне видалення користувачів (ОБОВ'ЯЗКОВО враховувати при додаванні нових таблиць!):**
+  - Ендпоїнт `DELETE /api/users/:id` (`UsersService.remove`) дозволяє фізично видаляти лише користувачів у статусі `pending_activation` (із автоматичним відкликанням неприйнятих запрошень у тій самій транзакції через обмеження `chk_user_invitations_pending_requires_user`) або вже **деактивованих** користувачів без пов'язаних предметних записів. Активного користувача потрібно спершу деактивувати (двоетапний захист). Адміністратора, який раніше надсилав запрошення іншим користувачам, видаляти дозволено (`user_invitations.invited_by_user_id` має `ON DELETE SET NULL`).
+  - **Правило для майбутніх SQL-міграцій:** усі нові предметні таблиці дипломного процесу, що посилаються на `users(id)`, `students(user_id)`, `supervisors(user_id)` або `admins(user_id)` (кваліфікаційні роботи, теми, заявки на керівництво, етапи/дедлайни, відгуки, рецензії, протоколи, комісії тощо), **ОБОВ'ЯЗКОВО** створювати з **`ON DELETE RESTRICT`** (поведінка за замовчуванням у PostgreSQL) — **ЗАБОРОНЕНО** ставити `ON DELETE CASCADE`, щоб БД на рівні FK фізично не дозволяла знищити історичні академічні дані.
+  - **Правило для `UsersService`:** при додаванні кожної такої предметної таблиці синхронно доповнювати метод `UsersService.getDeleteBlockingReasons()` (`server/src/users/users.service.ts`), щоб `canDelete` / `deleteBlockedReason` у списку користувачів завчасно блокували кнопку видалення та показували адміністратору точну причину ще до спроби `DELETE`.
 
 ---
 
