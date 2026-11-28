@@ -17,6 +17,7 @@ export interface GroupProgramRef {
 export interface GroupCounts {
   students: number;
   activeStudents: number;
+  pendingStudents: number;
 }
 
 export interface GroupItem {

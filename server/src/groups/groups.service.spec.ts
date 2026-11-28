@@ -144,14 +144,27 @@ function createDbMock() {
   const deleteWhere = vi.fn().mockResolvedValue(undefined);
   const del = vi.fn().mockReturnValue({ where: deleteWhere });
 
+  const tx = { select, insert, update, delete: del };
+  const transaction = vi.fn(
+    async (cb: (client: typeof tx) => Promise<unknown>) => cb(tx),
+  );
+
   return {
-    db: { select, insert, update, delete: del } as unknown as DrizzleDB,
+    db: {
+      select,
+      insert,
+      update,
+      delete: del,
+      transaction,
+    } as unknown as DrizzleDB,
     enqueueSelect,
     insertValues,
     insertReturning,
+    update,
     updateSet,
     updateReturning,
     deleteWhere,
+    transaction,
   };
 }
 
@@ -238,13 +251,17 @@ describe('GroupsService', () => {
       [progInScope, progOutOfScope],
       [spec],
       [faculty, deptInScope, deptOutOfScope],
-      [{ groupId: 1, total: 18, active: 17 }],
+      [{ groupId: 1, total: 18, active: 17, pending: 1 }],
     );
 
     const res = await service.findAll(deptAdmin.userId, false);
     expect(res.groups).toHaveLength(1);
     expect(res.groups[0].name).toBe('ІС-51мп');
-    expect(res.groups[0].counts).toEqual({ students: 18, activeStudents: 17 });
+    expect(res.groups[0].counts).toEqual({
+      students: 18,
+      activeStudents: 17,
+      pendingStudents: 1,
+    });
     expect(res.groups[0].canDelete).toBe(false);
     expect(res.availablePrograms.map((p) => p.id)).toEqual([10]);
     expect(res.availableDepartments.map((d) => d.id)).toEqual([100]);
@@ -340,7 +357,7 @@ describe('GroupsService', () => {
     });
   });
 
-  it('deactivate переводить активну групу в архів', async () => {
+  it('deactivate переводить активну групу в архів без деактивації студентів за замовчуванням', async () => {
     dbMock.enqueueSelect([makeGroup({ isActive: true })], [makeProgram()]);
     dbMock.updateReturning.mockResolvedValueOnce([
       makeGroup({ isActive: false, deactivatedAt: '2026-06-30T00:00:00.000Z' }),
@@ -348,7 +365,38 @@ describe('GroupsService', () => {
 
     const res = await service.deactivate(superAdmin.userId, 1);
     expect(res.isActive).toBe(false);
+    expect(res.deactivatedStudentsCount).toBe(0);
+    expect(res.revokedInvitationsCount).toBe(0);
+    expect(dbMock.transaction).not.toHaveBeenCalled();
     expect(dbMock.updateSet).toHaveBeenCalledWith({ isActive: false });
+  });
+
+  it('deactivate з deactivateStudents=true деактивує активних студентів, відкликає сесії та запрошення в транзакції', async () => {
+    dbMock.enqueueSelect(
+      [makeGroup({ isActive: true })],
+      [makeProgram()],
+      [{ userId: 101 }, { userId: 102 }, { userId: 103 }],
+    );
+    dbMock.updateReturning
+      .mockResolvedValueOnce([
+        makeGroup({
+          isActive: false,
+          deactivatedAt: '2026-06-30T00:00:00.000Z',
+        }),
+      ])
+      .mockResolvedValueOnce([{ id: 101 }, { id: 102 }]) // деактивовані студенти
+      .mockResolvedValueOnce([{ id: 501 }]); // відкликане запрошення
+
+    const res = await service.deactivate(superAdmin.userId, 1, {
+      deactivateStudents: true,
+    });
+
+    expect(res.isActive).toBe(false);
+    expect(res.deactivatedStudentsCount).toBe(2);
+    expect(res.revokedInvitationsCount).toBe(1);
+    expect(dbMock.transaction).toHaveBeenCalledOnce();
+    // groups + users + refreshTokens + userInvitations = 4 оновлення
+    expect(dbMock.update).toHaveBeenCalledTimes(4);
   });
 
   it('activate забороняє повторну активацію групи на неактивній ОП', async () => {

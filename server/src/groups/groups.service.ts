@@ -5,14 +5,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { eq, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '../database/database.module.js';
 import {
   educationalPrograms,
   groups,
   orgUnits,
+  refreshTokens,
   specialties,
   students,
+  userInvitations,
   users,
 } from '../database/schema.js';
 import type {
@@ -27,6 +29,7 @@ import {
   type AdminActor,
 } from '../org-units/org-units.types.js';
 import type { CreateGroupDto } from './dto/create-group.dto.js';
+import type { DeactivateGroupDto } from './dto/deactivate-group.dto.js';
 import type { UpdateGroupDto } from './dto/update-group.dto.js';
 import type {
   GroupItem,
@@ -83,6 +86,7 @@ export class GroupsService {
           groupId: students.groupId,
           total: sql<number>`count(*)::int`,
           active: sql<number>`count(*) filter (where ${users.isActive})::int`,
+          pending: sql<number>`count(*) filter (where ${users.isActive} = false and ${users.passwordHash} is null)::int`,
         })
         .from(students)
         .innerJoin(users, eq(students.userId, users.id))
@@ -174,6 +178,7 @@ export class GroupsService {
           groupId: students.groupId,
           total: sql<number>`count(*)::int`,
           active: sql<number>`count(*) filter (where ${users.isActive})::int`,
+          pending: sql<number>`count(*) filter (where ${users.isActive} = false and ${users.passwordHash} is null)::int`,
         })
         .from(students)
         .innerJoin(users, eq(students.userId, users.id))
@@ -262,7 +267,7 @@ export class GroupsService {
     }
   }
 
-  async deactivate(userId: number, id: number) {
+  async deactivate(userId: number, id: number, dto?: DeactivateGroupDto) {
     const actor = await this.scopeService.getAdminActor(userId);
     const existing = await this.findGroupOrThrow(id);
     const program = await this.findProgramOrThrow(
@@ -274,16 +279,89 @@ export class GroupsService {
     });
 
     if (!existing.isActive) {
-      return existing;
+      return {
+        ...existing,
+        deactivatedStudentsCount: 0,
+        revokedInvitationsCount: 0,
+      };
     }
 
+    const shouldDeactivateStudents = Boolean(dto?.deactivateStudents);
+
     try {
-      const [updated] = await this.db
-        .update(groups)
-        .set({ isActive: false })
-        .where(eq(groups.id, existing.id))
-        .returning();
-      return updated;
+      if (!shouldDeactivateStudents) {
+        const [updated] = await this.db
+          .update(groups)
+          .set({ isActive: false })
+          .where(eq(groups.id, existing.id))
+          .returning();
+        return {
+          ...updated,
+          deactivatedStudentsCount: 0,
+          revokedInvitationsCount: 0,
+        };
+      }
+
+      return await this.db.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(groups)
+          .set({ isActive: false })
+          .where(eq(groups.id, existing.id))
+          .returning();
+
+        const groupStudents = await tx
+          .select({ userId: students.userId })
+          .from(students)
+          .where(eq(students.groupId, existing.id));
+
+        const studentUserIds = groupStudents.map((s) => s.userId);
+        if (studentUserIds.length === 0) {
+          return {
+            ...updated,
+            deactivatedStudentsCount: 0,
+            revokedInvitationsCount: 0,
+          };
+        }
+
+        const deactivatedUsers = await tx
+          .update(users)
+          .set({ isActive: false })
+          .where(
+            and(inArray(users.id, studentUserIds), eq(users.isActive, true)),
+          )
+          .returning({ id: users.id });
+
+        const deactivatedIds = deactivatedUsers.map((u) => u.id);
+        if (deactivatedIds.length > 0) {
+          await tx
+            .update(refreshTokens)
+            .set({ isRevoked: true })
+            .where(
+              and(
+                inArray(refreshTokens.userId, deactivatedIds),
+                eq(refreshTokens.isRevoked, false),
+              ),
+            );
+        }
+
+        const revokedInvitations = await tx
+          .update(userInvitations)
+          .set({ revokedAt: new Date().toISOString() })
+          .where(
+            and(
+              inArray(userInvitations.userId, studentUserIds),
+              isNull(userInvitations.acceptedAt),
+              isNull(userInvitations.revokedAt),
+            ),
+          )
+          .returning({ id: userInvitations.id });
+
+        return {
+          ...updated,
+          deactivatedStudentsCount: deactivatedIds.length,
+          revokedInvitationsCount: revokedInvitations.length,
+        };
+      });
     } catch (err) {
       this.rethrowPgError(err);
     }
@@ -420,6 +498,7 @@ export class GroupsService {
       groupId: number | null;
       total: number;
       active: number;
+      pending?: number;
     }[],
   ): {
     items: GroupItem[];
@@ -482,13 +561,14 @@ export class GroupsService {
 
     const studentStatsByGroupId = new Map<
       number,
-      { total: number; active: number }
+      { total: number; active: number; pending: number }
     >();
     for (const stat of studentStatsRows) {
       if (stat.groupId !== null) {
         studentStatsByGroupId.set(stat.groupId, {
           total: Number(stat.total),
           active: Number(stat.active),
+          pending: Number(stat.pending ?? 0),
         });
       }
     }
@@ -518,6 +598,7 @@ export class GroupsService {
         const stat = studentStatsByGroupId.get(row.id) ?? {
           total: 0,
           active: 0,
+          pending: 0,
         };
 
         return {
@@ -533,6 +614,7 @@ export class GroupsService {
           counts: {
             students: stat.total,
             activeStudents: stat.active,
+            pendingStudents: stat.pending,
           },
           canDelete: stat.total === 0,
         };

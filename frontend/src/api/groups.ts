@@ -20,6 +20,7 @@ export interface GroupProgramRef {
 export interface GroupCounts {
     students: number;
     activeStudents: number;
+    pendingStudents: number;
 }
 
 export interface GroupItem {
@@ -55,6 +56,16 @@ export interface UpdateGroupPayload {
     enrollmentYear?: number | null;
 }
 
+export interface DeactivateGroupPayload {
+    deactivateStudents?: boolean;
+}
+
+export interface DeactivateGroupResponse {
+    id: number;
+    deactivatedStudentsCount: number;
+    revokedInvitationsCount: number;
+}
+
 export async function fetchGroups(includeInactive: boolean): Promise<GroupsListResponse> {
     const { data } = await http.get<GroupsListResponse>('/groups', {
         params: { includeInactive },
@@ -72,8 +83,14 @@ export async function updateGroup(id: number, payload: UpdateGroupPayload) {
     return data;
 }
 
-export async function deactivateGroup(id: number) {
-    const { data } = await http.post<{ id: number }>(`/groups/${id}/deactivate`);
+export async function deactivateGroup(
+    id: number,
+    payload: DeactivateGroupPayload = {},
+): Promise<DeactivateGroupResponse> {
+    const { data } = await http.post<DeactivateGroupResponse>(
+        `/groups/${id}/deactivate`,
+        payload,
+    );
     return data;
 }
 

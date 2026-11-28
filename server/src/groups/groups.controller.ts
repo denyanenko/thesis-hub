@@ -17,6 +17,7 @@ import type { Request } from 'express';
 import { Auth } from '../auth/decorators/auth.decorator.js';
 import type { JwtPayload } from '../auth/auth.service.js';
 import { CreateGroupDto } from './dto/create-group.dto.js';
+import { DeactivateGroupDto } from './dto/deactivate-group.dto.js';
 import { UpdateGroupDto } from './dto/update-group.dto.js';
 import { GroupsService } from './groups.service.js';
 
@@ -82,12 +83,15 @@ export class GroupsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Перевести академічну групу в архів (деактивувати / випустити)',
+    description:
+      'За бажанням (deactivateStudents = true) також деактивує активних студентів цієї групи, завершує їхні сесії та відкликає невикористані запрошення.',
   })
   deactivate(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseIntPipe) id: number,
+    @Body() dto?: DeactivateGroupDto,
   ) {
-    return this.groupsService.deactivate(req.user.sub, id);
+    return this.groupsService.deactivate(req.user.sub, id, dto);
   }
 
   @Post(':id/activate')
