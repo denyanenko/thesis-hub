@@ -272,7 +272,7 @@ export const users = pgTable(
             .primaryKey()
             .generatedAlwaysAsIdentity({ name: 'users_id_seq' }),
         email: text().notNull(),
-        passwordHash: text('password_hash').notNull(),
+        passwordHash: text('password_hash'),
         firstName: text('first_name').notNull(),
         lastName: text('last_name').notNull(),
         patronymic: text(),
@@ -285,7 +285,13 @@ export const users = pgTable(
             .notNull(),
         role: userRole().notNull(),
     },
-    (table) => [unique('users_email_key').on(table.email)],
+    (table) => [
+        unique('users_email_key').on(table.email),
+        check(
+            'chk_users_active_requires_password',
+            sql`is_active = false OR password_hash IS NOT NULL`,
+        ),
+    ],
 );
 
 export const students = pgTable(
@@ -427,17 +433,9 @@ export const userInvitations = pgTable(
         id: bigint({ mode: 'number' })
             .primaryKey()
             .generatedAlwaysAsIdentity({ name: 'user_invitations_id_seq' }),
+        userId: bigint('user_id', { mode: 'number' }),
         email: text().notNull(),
         role: userRole().notNull(),
-        firstName: text('first_name').notNull(),
-        lastName: text('last_name').notNull(),
-        patronymic: text(),
-        studentNumber: text('student_number'),
-        groupId: bigint('group_id', { mode: 'number' }),
-        orgUnitId: bigint('org_unit_id', { mode: 'number' }),
-        position: text(),
-        academicDegree: text('academic_degree'),
-        academicTitle: text('academic_title'),
         tokenHash: text('token_hash').notNull(),
         expiresAt: timestamp('expires_at', {
             withTimezone: true,
@@ -448,7 +446,6 @@ export const userInvitations = pgTable(
             withTimezone: true,
             mode: 'string',
         }),
-        acceptedUserId: bigint('accepted_user_id', { mode: 'number' }),
         revokedAt: timestamp('revoked_at', {
             withTimezone: true,
             mode: 'string',
@@ -470,44 +467,28 @@ export const userInvitations = pgTable(
     },
     (table) => [
         foreignKey({
-            columns: [table.groupId],
-            foreignColumns: [groups.id],
-            name: 'user_invitations_group_id_fkey',
-        }),
-        foreignKey({
-            columns: [table.orgUnitId],
-            foreignColumns: [orgUnits.id],
-            name: 'user_invitations_org_unit_id_fkey',
-        }),
+            columns: [table.userId],
+            foreignColumns: [users.id],
+            name: 'user_invitations_user_id_fkey',
+        }).onDelete('set null'),
         foreignKey({
             columns: [table.invitedByUserId],
             foreignColumns: [users.id],
             name: 'user_invitations_invited_by_user_id_fkey',
         }).onDelete('set null'),
-        foreignKey({
-            columns: [table.acceptedUserId],
-            foreignColumns: [users.id],
-            name: 'user_invitations_accepted_user_id_fkey',
-        }).onDelete('set null'),
         unique('user_invitations_token_hash_key').on(table.tokenHash),
-        uniqueIndex('uq_user_invitations_active_email')
-            .on(sql`lower(${table.email})`)
-            .where(sql`accepted_at IS NULL AND revoked_at IS NULL`),
-        uniqueIndex('uq_user_invitations_active_student_number')
-            .on(table.studentNumber)
+        uniqueIndex('uq_user_invitations_active_user')
+            .on(table.userId)
             .where(
-                sql`student_number IS NOT NULL AND accepted_at IS NULL AND revoked_at IS NULL`,
+                sql`user_id IS NOT NULL AND accepted_at IS NULL AND revoked_at IS NULL`,
             ),
+        index('idx_user_invitations_user')
+            .on(table.userId)
+            .where(sql`user_id IS NOT NULL`),
         index('idx_user_invitations_role_created').on(
             table.role,
             table.createdAt,
         ),
-        index('idx_user_invitations_org_unit')
-            .on(table.orgUnitId)
-            .where(sql`org_unit_id IS NOT NULL`),
-        index('idx_user_invitations_group')
-            .on(table.groupId)
-            .where(sql`group_id IS NOT NULL`),
         check(
             'chk_user_invitations_expires_after_created',
             sql`expires_at > created_at`,
@@ -517,31 +498,8 @@ export const userInvitations = pgTable(
             sql`NOT (accepted_at IS NOT NULL AND revoked_at IS NOT NULL)`,
         ),
         check(
-            'chk_user_invitations_accepted_user_consistency',
-            sql`accepted_user_id IS NULL OR accepted_at IS NOT NULL`,
-        ),
-        check(
-            'chk_user_invitations_role_fields',
-            sql`(
-                role = 'student'
-                AND student_number IS NOT NULL
-                AND group_id IS NOT NULL
-                AND org_unit_id IS NULL
-                AND position IS NULL
-                AND academic_degree IS NULL
-                AND academic_title IS NULL
-            ) OR (
-                role = 'supervisor'
-                AND org_unit_id IS NOT NULL
-                AND student_number IS NULL
-                AND group_id IS NULL
-            ) OR (
-                role = 'admin'
-                AND student_number IS NULL
-                AND group_id IS NULL
-                AND academic_degree IS NULL
-                AND academic_title IS NULL
-            )`,
+            'chk_user_invitations_pending_requires_user',
+            sql`accepted_at IS NOT NULL OR revoked_at IS NOT NULL OR user_id IS NOT NULL`,
         ),
     ],
 );

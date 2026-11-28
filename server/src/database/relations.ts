@@ -34,7 +34,6 @@ export const orgUnitsRelations = relations(orgUnits, ({ one, many }) => ({
   supervisors: many(supervisors),
   admins: many(admins),
   orgUnitAllowedChildren: many(orgUnitAllowedChildren),
-  userInvitations: many(userInvitations),
 }));
 
 export const educationalProgramsRelations = relations(
@@ -78,7 +77,6 @@ export const groupsRelations = relations(groups, ({ one, many }) => ({
     references: [educationalPrograms.id],
   }),
   students: many(students),
-  userInvitations: many(userInvitations),
 }));
 
 export const studentsRelations = relations(students, ({ one }) => ({
@@ -97,11 +95,11 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   supervisor: one(supervisors),
   admin: one(admins),
   refreshTokens: many(refreshTokens),
+  invitations: many(userInvitations, {
+    relationName: 'userInvitations_userId_users_id',
+  }),
   sentInvitations: many(userInvitations, {
     relationName: 'userInvitations_invitedByUserId_users_id',
-  }),
-  acceptedInvitations: many(userInvitations, {
-    relationName: 'userInvitations_acceptedUserId_users_id',
   }),
 }));
 
@@ -158,23 +156,15 @@ export const orgUnitAllowedChildrenRelations = relations(
 export const userInvitationsRelations = relations(
   userInvitations,
   ({ one }) => ({
-    group: one(groups, {
-      fields: [userInvitations.groupId],
-      references: [groups.id],
-    }),
-    orgUnit: one(orgUnits, {
-      fields: [userInvitations.orgUnitId],
-      references: [orgUnits.id],
+    user: one(users, {
+      fields: [userInvitations.userId],
+      references: [users.id],
+      relationName: 'userInvitations_userId_users_id',
     }),
     invitedBy: one(users, {
       fields: [userInvitations.invitedByUserId],
       references: [users.id],
       relationName: 'userInvitations_invitedByUserId_users_id',
-    }),
-    acceptedUser: one(users, {
-      fields: [userInvitations.acceptedUserId],
-      references: [users.id],
-      relationName: 'userInvitations_acceptedUserId_users_id',
     }),
   }),
 );

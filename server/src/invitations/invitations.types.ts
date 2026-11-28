@@ -16,6 +16,8 @@ export type InvitationLifecycleStatus =
   | 'expired'
   | 'revoked';
 
+export type TemplateLayoutMode = 'header' | 'column';
+
 export const USER_ROLE_LABELS_UA: Record<UserRole, string> = {
   student: 'Студент',
   supervisor: 'Науковий керівник',
@@ -72,6 +74,48 @@ export interface InvitationCatalog {
   groups: CatalogGroupItem[];
   departments: CatalogOrgUnitItem[];
   orgUnits: CatalogOrgUnitItem[];
+}
+
+export interface TemplateGenerationOptions {
+  orgUnitId?: number;
+  groupId?: number;
+  layout?: TemplateLayoutMode;
+}
+
+export interface UploadPreviewDefaults {
+  defaultGroupId?: number;
+  defaultOrgUnitId?: number;
+}
+
+export interface TemplateScopeContext {
+  fixedGroup?: CatalogGroupItem;
+  fixedOrgUnit?: CatalogOrgUnitItem;
+  scopeUnitLabel?: string;
+  /** Якщо true — випадаючий список винесено в одну клітинку шапки (B2), без колонки в таблиці */
+  singleTargetHeader?: boolean;
+}
+
+export interface ParsedTemplateMetadata {
+  role?: UserRole;
+  layout?: 'fixed' | 'header-picker' | 'column';
+  pickerCell?: string;
+  fixedGroupId?: number;
+  fixedOrgUnitId?: number;
+  fixedLabel?: string;
+  headerGroupRef?: string;
+  headerOrgUnitRef?: string;
+}
+
+export interface ParsedSpreadsheetResult {
+  rows: BulkInvitationRowInput[];
+  metadata: ParsedTemplateMetadata | null;
+}
+
+export interface AppliedPreviewContext {
+  groupId: number | null;
+  orgUnitId: number | null;
+  label: string;
+  source: 'template' | 'header-picker' | 'default' | 'single-scope';
 }
 
 export interface InvitationListItem {
@@ -163,6 +207,7 @@ export interface BulkPreviewResponse {
   validCount: number;
   invalidCount: number;
   rows: BulkPreviewRow[];
+  appliedContext?: AppliedPreviewContext | null;
 }
 
 export interface BulkCreateResponse {

@@ -46,7 +46,10 @@ import {
 import { CreateInvitationDto } from './dto/create-invitation.dto.js';
 import { ListInvitationsQueryDto } from './dto/list-invitations-query.dto.js';
 import { InvitationsService } from './invitations.service.js';
-import type { UploadedSpreadsheetFile } from './invitations.types.js';
+import type {
+  TemplateLayoutMode,
+  UploadedSpreadsheetFile,
+} from './invitations.types.js';
 
 type AuthenticatedRequest = Request & { user: JwtPayload };
 
@@ -59,6 +62,33 @@ function assertValidRoleParam(role: string | undefined): UserRole {
     );
   }
   return role as UserRole;
+}
+
+function parseOptionalPositiveInt(
+  raw: string | undefined,
+  paramName: string,
+): number | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num <= 0) {
+    throw new BadRequestException(
+      `Параметр ${paramName} має бути додатним цілим числом`,
+    );
+  }
+  return num;
+}
+
+function parseOptionalLayoutParam(
+  raw: string | undefined,
+): TemplateLayoutMode | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'header' || normalized === 'column') {
+    return normalized;
+  }
+  throw new BadRequestException(
+    'Параметр layout має бути одним із: header, column',
+  );
 }
 
 @ApiTags('Запрошення користувачів')
@@ -89,7 +119,7 @@ export class InvitationsController {
   @ApiOperation({
     summary: 'Завантажити динамічний Excel-шаблон (.xlsx) для масового імпорту',
     description:
-      'Генерує .xlsx-файл із випадаючими списками актуальних груп, кафедр або підрозділів відповідно до прав поточного адміністратора.',
+      'Генерує .xlsx-файл із випадаючими списками актуальних груп, кафедр або підрозділів відповідно до прав поточного адміністратора. Підтримує звуження області (orgUnitId), режим одного вибору в шапці (layout=header) або фіксацію конкретної групи (groupId).',
   })
   @ApiQuery({
     name: 'role',
@@ -97,15 +127,44 @@ export class InvitationsController {
     enum: userRole.enumValues,
     description: 'Роль користувачів, для якої формується шаблон',
   })
+  @ApiQuery({
+    name: 'orgUnitId',
+    required: false,
+    type: Number,
+    description:
+      'Необовʼязковий ID підрозділу для звуження списку варіантів або фіксації єдиного підрозділу/кафедри',
+  })
+  @ApiQuery({
+    name: 'groupId',
+    required: false,
+    type: Number,
+    description:
+      'Необовʼязковий ID академічної групи (лише для role=student) для фіксації конкретної групи',
+  })
+  @ApiQuery({
+    name: 'layout',
+    required: false,
+    enum: ['header', 'column'],
+    description:
+      'Формат привʼязки: header — одна клітинка вибору вгорі аркуша (B2) без колонки в таблиці; column — колонка вибору в кожному рядку',
+  })
   async downloadTemplate(
     @Req() req: AuthenticatedRequest,
     @Query('role') roleParam: string | undefined,
+    @Query('orgUnitId') orgUnitIdParam: string | undefined,
+    @Query('groupId') groupIdParam: string | undefined,
+    @Query('layout') layoutParam: string | undefined,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
     const role = assertValidRoleParam(roleParam);
+    const orgUnitId = parseOptionalPositiveInt(orgUnitIdParam, 'orgUnitId');
+    const groupId = parseOptionalPositiveInt(groupIdParam, 'groupId');
+    const layout = parseOptionalLayoutParam(layoutParam);
+
     const { buffer, filename } = await this.invitationsService.generateTemplate(
       req.user.sub,
       role,
+      { orgUnitId, groupId, layout },
     );
 
     res.setHeader(
@@ -157,6 +216,20 @@ export class InvitationsController {
     required: true,
     enum: userRole.enumValues,
   })
+  @ApiQuery({
+    name: 'defaultGroupId',
+    required: false,
+    type: Number,
+    description:
+      'Необовʼязковий ID групи за замовчуванням для рядків без колонки «Група» (для role=student)',
+  })
+  @ApiQuery({
+    name: 'defaultOrgUnitId',
+    required: false,
+    type: Number,
+    description:
+      'Необовʼязковий ID підрозділу/кафедри за замовчуванням для рядків без колонки підрозділу',
+  })
   @ApiBody({
     schema: {
       type: 'object',
@@ -169,13 +242,25 @@ export class InvitationsController {
   uploadAndPreview(
     @Req() req: AuthenticatedRequest,
     @Query('role') roleParam: string | undefined,
+    @Query('defaultGroupId') defaultGroupIdParam: string | undefined,
+    @Query('defaultOrgUnitId') defaultOrgUnitIdParam: string | undefined,
     @UploadedFile() file: UploadedSpreadsheetFile | undefined,
   ) {
     const role = assertValidRoleParam(roleParam);
+    const defaultGroupId = parseOptionalPositiveInt(
+      defaultGroupIdParam,
+      'defaultGroupId',
+    );
+    const defaultOrgUnitId = parseOptionalPositiveInt(
+      defaultOrgUnitIdParam,
+      'defaultOrgUnitId',
+    );
+
     return this.invitationsService.previewUploadedFile(
       req.user.sub,
       role,
       file,
+      { defaultGroupId, defaultOrgUnitId },
     );
   }
 

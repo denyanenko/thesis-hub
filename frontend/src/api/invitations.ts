@@ -12,6 +12,7 @@ export type InvitationLifecycleStatus =
     | 'accepted'
     | 'expired'
     | 'revoked';
+export type TemplateLayoutMode = 'header' | 'column';
 
 export interface CatalogGroupItem {
     id: number;
@@ -45,6 +46,24 @@ export interface InvitationCatalog {
     groups: CatalogGroupItem[];
     departments: CatalogOrgUnitItem[];
     orgUnits: CatalogOrgUnitItem[];
+}
+
+export interface AppliedPreviewContext {
+    groupId: number | null;
+    orgUnitId: number | null;
+    label: string;
+    source: 'template' | 'header-picker' | 'default' | 'single-scope';
+}
+
+export interface TemplateDownloadOptions {
+    orgUnitId?: number;
+    groupId?: number;
+    layout?: TemplateLayoutMode;
+}
+
+export interface UploadPreviewDefaults {
+    defaultGroupId?: number;
+    defaultOrgUnitId?: number;
 }
 
 export interface InvitationListItem {
@@ -156,6 +175,7 @@ export interface BulkPreviewResponse {
     validCount: number;
     invalidCount: number;
     rows: BulkPreviewRow[];
+    appliedContext?: AppliedPreviewContext | null;
 }
 
 export interface BulkCreateResponse {
@@ -209,9 +229,23 @@ export async function createInvitation(
     return data;
 }
 
-export async function downloadInvitationTemplate(role: UserRole): Promise<void> {
+export async function downloadInvitationTemplate(
+    role: UserRole,
+    options?: TemplateDownloadOptions,
+): Promise<void> {
+    const params: Record<string, string | number> = { role };
+    if (options?.orgUnitId !== undefined) {
+        params.orgUnitId = options.orgUnitId;
+    }
+    if (options?.groupId !== undefined) {
+        params.groupId = options.groupId;
+    }
+    if (options?.layout !== undefined) {
+        params.layout = options.layout;
+    }
+
     const response = await http.get<Blob>('/invitations/template', {
-        params: { role },
+        params,
         responseType: 'blob',
     });
 
@@ -237,15 +271,24 @@ export async function downloadInvitationTemplate(role: UserRole): Promise<void> 
 export async function uploadBulkInvitationsFile(
     role: UserRole,
     file: File,
+    defaults?: UploadPreviewDefaults,
 ): Promise<BulkPreviewResponse> {
     const formData = new FormData();
     formData.append('file', file);
+
+    const params: Record<string, string | number> = { role };
+    if (defaults?.defaultGroupId !== undefined) {
+        params.defaultGroupId = defaults.defaultGroupId;
+    }
+    if (defaults?.defaultOrgUnitId !== undefined) {
+        params.defaultOrgUnitId = defaults.defaultOrgUnitId;
+    }
 
     const { data } = await http.post<BulkPreviewResponse>(
         '/invitations/bulk/upload',
         formData,
         {
-            params: { role },
+            params,
             headers: { 'Content-Type': 'multipart/form-data' },
         },
     );

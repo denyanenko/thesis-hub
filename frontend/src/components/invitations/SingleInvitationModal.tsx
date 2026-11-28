@@ -44,6 +44,39 @@ interface SingleFormValues {
 
 const ROLES: UserRole[] = ['student', 'supervisor', 'admin'];
 
+function getDefaultScopeFields(
+    targetRole: UserRole,
+    catalog: InvitationCatalog | undefined,
+): { groupId: string; orgUnitId: string } {
+    if (!catalog) {
+        return { groupId: '', orgUnitId: '' };
+    }
+    if (targetRole === 'student') {
+        return {
+            groupId:
+                catalog.groups.length === 1 ? String(catalog.groups[0].id) : '',
+            orgUnitId: '',
+        };
+    }
+    if (targetRole === 'supervisor') {
+        return {
+            groupId: '',
+            orgUnitId:
+                catalog.departments.length === 1
+                    ? String(catalog.departments[0].id)
+                    : '',
+        };
+    }
+    return {
+        groupId: '',
+        orgUnitId: catalog.isSuperAdmin
+            ? '__superadmin__'
+            : catalog.orgUnits.length === 1
+              ? String(catalog.orgUnits[0].id)
+              : '',
+    };
+}
+
 export default function SingleInvitationModal({
     show,
     catalog,
@@ -58,6 +91,7 @@ export default function SingleInvitationModal({
         register,
         handleSubmit,
         reset,
+        setValue,
         formState: { errors, isSubmitting },
     } = useForm<SingleFormValues>({
         defaultValues: {
@@ -77,17 +111,15 @@ export default function SingleInvitationModal({
     const handleModalEnter = () => {
         setRole(defaultRole);
         setServerError(null);
+        const defaults = getDefaultScopeFields(defaultRole, catalog);
         reset({
             email: '',
             lastName: '',
             firstName: '',
             patronymic: '',
             studentNumber: '',
-            groupId: '',
-            orgUnitId:
-                defaultRole === 'admin' && catalog?.isSuperAdmin
-                    ? '__superadmin__'
-                    : '',
+            groupId: defaults.groupId,
+            orgUnitId: defaults.orgUnitId,
             position: '',
             academicDegree: '',
             academicTitle: '',
@@ -97,6 +129,9 @@ export default function SingleInvitationModal({
     const handleRoleChange = (nextRole: UserRole) => {
         setRole(nextRole);
         setServerError(null);
+        const defaults = getDefaultScopeFields(nextRole, catalog);
+        setValue('groupId', defaults.groupId, { shouldValidate: false });
+        setValue('orgUnitId', defaults.orgUnitId, { shouldValidate: false });
     };
 
     const onSubmit = async (values: SingleFormValues) => {
@@ -140,6 +175,11 @@ export default function SingleInvitationModal({
             );
         }
     };
+
+    const singleStudentGroup = (catalog?.groups.length ?? 0) === 1;
+    const singleSupervisorDept = (catalog?.departments.length ?? 0) === 1;
+    const singleAdminUnit =
+        !catalog?.isSuperAdmin && (catalog?.orgUnits.length ?? 0) === 1;
 
     return (
         <Modal
@@ -319,9 +359,11 @@ export default function SingleInvitationModal({
                                                     'Оберіть академічну групу',
                                             })}
                                         >
-                                            <option value="">
-                                                — Оберіть групу —
-                                            </option>
+                                            {!singleStudentGroup && (
+                                                <option value="">
+                                                    — Оберіть групу —
+                                                </option>
+                                            )}
                                             {catalog?.groups.map((g) => (
                                                 <option
                                                     key={g.id}
@@ -367,9 +409,11 @@ export default function SingleInvitationModal({
                                                     'Оберіть кафедру',
                                             })}
                                         >
-                                            <option value="">
-                                                — Оберіть кафедру —
-                                            </option>
+                                            {!singleSupervisorDept && (
+                                                <option value="">
+                                                    — Оберіть кафедру —
+                                                </option>
+                                            )}
                                             {catalog?.departments.map((d) => (
                                                 <option
                                                     key={d.id}
@@ -458,11 +502,11 @@ export default function SingleInvitationModal({
                                                 <option value="__superadmin__">
                                                     {SUPERADMIN_LABEL}
                                                 </option>
-                                            ) : (
+                                            ) : !singleAdminUnit ? (
                                                 <option value="">
                                                     — Оберіть підрозділ —
                                                 </option>
-                                            )}
+                                            ) : null}
                                             {catalog?.orgUnits.map((u) => (
                                                 <option
                                                     key={u.id}

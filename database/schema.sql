@@ -111,14 +111,16 @@ CREATE TABLE users
 (
     id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     email         TEXT        NOT NULL UNIQUE,
-    password_hash TEXT        NOT NULL,
+    password_hash TEXT,
     role          user_role   NOT NULL,
     first_name    TEXT        NOT NULL,
     last_name     TEXT        NOT NULL,
     patronymic    TEXT,
     is_active     BOOLEAN     NOT NULL DEFAULT TRUE,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_users_active_requires_password
+        CHECK (is_active = FALSE OR password_hash IS NOT NULL)
 );
 
 CREATE TABLE students (
@@ -162,22 +164,13 @@ WHERE is_revoked = FALSE;
 
 CREATE TABLE user_invitations (
     id                 BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id            BIGINT REFERENCES users(id) ON DELETE SET NULL,
     email              TEXT NOT NULL,
     role               user_role NOT NULL,
-    first_name         TEXT NOT NULL,
-    last_name          TEXT NOT NULL,
-    patronymic         TEXT,
-    student_number     TEXT,
-    group_id           BIGINT REFERENCES groups(id),
-    org_unit_id        BIGINT REFERENCES org_units(id),
-    position           TEXT,
-    academic_degree    TEXT,
-    academic_title     TEXT,
     token_hash         TEXT NOT NULL UNIQUE,
     expires_at         TIMESTAMPTZ NOT NULL,
     invited_by_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
     accepted_at        TIMESTAMPTZ,
-    accepted_user_id   BIGINT REFERENCES users(id) ON DELETE SET NULL,
     revoked_at         TIMESTAMPTZ,
     email_status       invitation_email_status NOT NULL DEFAULT 'pending',
     email_error        TEXT,
@@ -188,52 +181,20 @@ CREATE TABLE user_invitations (
         CHECK (expires_at > created_at),
     CONSTRAINT chk_user_invitations_not_both_accepted_and_revoked
         CHECK (NOT (accepted_at IS NOT NULL AND revoked_at IS NOT NULL)),
-    CONSTRAINT chk_user_invitations_accepted_user_consistency
-        CHECK (accepted_user_id IS NULL OR accepted_at IS NOT NULL),
-    CONSTRAINT chk_user_invitations_role_fields CHECK (
-        (
-            role = 'student'
-            AND student_number IS NOT NULL
-            AND group_id IS NOT NULL
-            AND org_unit_id IS NULL
-            AND position IS NULL
-            AND academic_degree IS NULL
-            AND academic_title IS NULL
-        )
-        OR (
-            role = 'supervisor'
-            AND org_unit_id IS NOT NULL
-            AND student_number IS NULL
-            AND group_id IS NULL
-        )
-        OR (
-            role = 'admin'
-            AND student_number IS NULL
-            AND group_id IS NULL
-            AND academic_degree IS NULL
-            AND academic_title IS NULL
-        )
-    )
+    CONSTRAINT chk_user_invitations_pending_requires_user
+        CHECK (accepted_at IS NOT NULL OR revoked_at IS NOT NULL OR user_id IS NOT NULL)
 );
 
-CREATE UNIQUE INDEX uq_user_invitations_active_email
-    ON user_invitations (lower(email))
-    WHERE accepted_at IS NULL AND revoked_at IS NULL;
+CREATE UNIQUE INDEX uq_user_invitations_active_user
+    ON user_invitations (user_id)
+    WHERE user_id IS NOT NULL AND accepted_at IS NULL AND revoked_at IS NULL;
 
-CREATE UNIQUE INDEX uq_user_invitations_active_student_number
-    ON user_invitations (student_number)
-    WHERE student_number IS NOT NULL AND accepted_at IS NULL AND revoked_at IS NULL;
+CREATE INDEX idx_user_invitations_user
+    ON user_invitations (user_id)
+    WHERE user_id IS NOT NULL;
 
 CREATE INDEX idx_user_invitations_role_created
     ON user_invitations (role, created_at DESC);
-
-CREATE INDEX idx_user_invitations_org_unit
-    ON user_invitations (org_unit_id)
-    WHERE org_unit_id IS NOT NULL;
-
-CREATE INDEX idx_user_invitations_group
-    ON user_invitations (group_id)
-    WHERE group_id IS NOT NULL;
 
 INSERT INTO org_unit_hierarchy_rules (child_type, parent_type) VALUES
     ('university', NULL),
@@ -760,60 +721,40 @@ CREATE TRIGGER trg_user_invitations_touch_updated_at
     BEFORE UPDATE ON user_invitations
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
-CREATE OR REPLACE FUNCTION check_user_invitation_references()
+CREATE OR REPLACE FUNCTION check_user_invitation_target()
 RETURNS TRIGGER AS $$
 DECLARE
-    v_unit_type org_unit_type;
-    v_is_active BOOLEAN;
+    v_role          user_role;
+    v_is_active     BOOLEAN;
+    v_password_hash TEXT;
 BEGIN
-    IF TG_OP = 'UPDATE'
-       AND NEW.role = OLD.role
-       AND NEW.org_unit_id IS NOT DISTINCT FROM OLD.org_unit_id
-       AND NEW.group_id IS NOT DISTINCT FROM OLD.group_id
-    THEN
+    IF NEW.user_id IS NULL THEN
         RETURN NEW;
     END IF;
 
-    IF NEW.role = 'supervisor' THEN
-        SELECT unit_type, is_active INTO v_unit_type, v_is_active
-        FROM org_units
-        WHERE id = NEW.org_unit_id;
+    IF TG_OP = 'INSERT'
+       OR NEW.user_id IS DISTINCT FROM OLD.user_id
+       OR NEW.role IS DISTINCT FROM OLD.role
+    THEN
+        SELECT role, is_active, password_hash
+        INTO v_role, v_is_active, v_password_hash
+        FROM users
+        WHERE id = NEW.user_id;
 
-        IF v_unit_type IS NULL THEN
-            RAISE EXCEPTION 'Org unit % does not exist', NEW.org_unit_id;
+        IF v_role IS NULL THEN
+            RAISE EXCEPTION 'Target user % does not exist', NEW.user_id;
         END IF;
 
-        IF v_unit_type <> 'department' THEN
-            RAISE EXCEPTION 'Supervisor invitation org_unit_id % must reference a department (got type %)',
-                NEW.org_unit_id, v_unit_type;
+        IF v_role <> NEW.role THEN
+            RAISE EXCEPTION 'Invitation role "%" does not match user % role "%"',
+                NEW.role, NEW.user_id, v_role;
         END IF;
 
-        IF NOT v_is_active THEN
-            RAISE EXCEPTION 'Cannot invite supervisor to inactive department %', NEW.org_unit_id;
-        END IF;
-    ELSIF NEW.role = 'admin' AND NEW.org_unit_id IS NOT NULL THEN
-        SELECT is_active INTO v_is_active
-        FROM org_units
-        WHERE id = NEW.org_unit_id;
-
-        IF v_is_active IS NULL THEN
-            RAISE EXCEPTION 'Org unit % does not exist', NEW.org_unit_id;
-        END IF;
-
-        IF NOT v_is_active THEN
-            RAISE EXCEPTION 'Cannot invite admin to inactive org unit %', NEW.org_unit_id;
-        END IF;
-    ELSIF NEW.role = 'student' THEN
-        SELECT is_active INTO v_is_active
-        FROM groups
-        WHERE id = NEW.group_id;
-
-        IF v_is_active IS NULL THEN
-            RAISE EXCEPTION 'Group % does not exist', NEW.group_id;
-        END IF;
-
-        IF NOT v_is_active THEN
-            RAISE EXCEPTION 'Cannot invite student to inactive group %', NEW.group_id;
+        IF NEW.accepted_at IS NULL AND NEW.revoked_at IS NULL THEN
+            IF v_is_active OR v_password_hash IS NOT NULL THEN
+                RAISE EXCEPTION 'Cannot create active invitation for already activated user %',
+                    NEW.user_id;
+            END IF;
         END IF;
     END IF;
 
@@ -821,6 +762,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trg_user_invitations_validate_references
+CREATE TRIGGER trg_user_invitations_validate_target
     BEFORE INSERT OR UPDATE ON user_invitations
-    FOR EACH ROW EXECUTE FUNCTION check_user_invitation_references();
+    FOR EACH ROW EXECUTE FUNCTION check_user_invitation_target();

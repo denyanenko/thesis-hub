@@ -80,7 +80,7 @@ describe('AuthService', () => {
     overrides: Partial<{
       id: number;
       email: string;
-      passwordHash: string;
+      passwordHash: string | null;
       role: 'student' | 'supervisor' | 'admin';
       isActive: boolean;
     }> = {},
@@ -178,6 +178,16 @@ describe('AuthService', () => {
         service.login({ email: 'student@uni.ua', password: 'correct-password' }),
       ).rejects.toThrow(UnauthorizedException);
     });
+
+    it('викидає UnauthorizedException для запрошеного неактивованого користувача (passwordHash = null)', async () => {
+      dbMock.mocks.findUser.mockResolvedValue(
+        makeUser({ isActive: false, passwordHash: null }),
+      );
+
+      await expect(
+        service.login({ email: 'student@uni.ua', password: 'any-password' }),
+      ).rejects.toThrow(UnauthorizedException);
+    });
   });
 
   describe('forgotPassword', () => {
@@ -192,6 +202,15 @@ describe('AuthService', () => {
 
     it('не надсилає лист для деактивованого користувача', async () => {
       dbMock.mocks.findUser.mockResolvedValue(makeUser({ isActive: false }));
+
+      await service.forgotPassword({ email: 'student@uni.ua' });
+      expect(mailMock.sendResetPasswordEmail).not.toHaveBeenCalled();
+    });
+
+    it('не надсилає лист для неактивованого запрошеного користувача (passwordHash = null)', async () => {
+      dbMock.mocks.findUser.mockResolvedValue(
+        makeUser({ isActive: false, passwordHash: null }),
+      );
 
       await service.forgotPassword({ email: 'student@uni.ua' });
       expect(mailMock.sendResetPasswordEmail).not.toHaveBeenCalled();

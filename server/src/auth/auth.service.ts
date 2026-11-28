@@ -165,7 +165,7 @@ export class AuthService implements OnModuleInit {
       user?.passwordHash ?? (await this.getDummyPasswordHash());
     const isPasswordValid = await argon2.verify(hashToVerify, dto.password);
 
-    if (!user || !user.isActive || !isPasswordValid) {
+    if (!user || !user.isActive || !user.passwordHash || !isPasswordValid) {
       throw new UnauthorizedException('Невірний email або пароль');
     }
 
@@ -260,7 +260,7 @@ export class AuthService implements OnModuleInit {
     });
 
     // Не розкриваємо, чи існує користувач із таким email
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !user.passwordHash) {
       return;
     }
 
@@ -290,7 +290,7 @@ export class AuthService implements OnModuleInit {
     const user = await this.db.query.users.findFirst({
       where: eq(users.id, userId),
     });
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !user.passwordHash) {
       throw new BadRequestException(invalidTokenMessage);
     }
 
@@ -353,7 +353,7 @@ export class AuthService implements OnModuleInit {
       where: eq(users.id, userId),
     });
 
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !user.passwordHash) {
       throw new UnauthorizedException('Користувача не знайдено або деактивовано');
     }
 
@@ -442,7 +442,7 @@ export class AuthService implements OnModuleInit {
     const user = await this.db.query.users.findFirst({
       where: eq(users.id, userId),
     });
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !user.passwordHash) {
       throw new BadRequestException(invalidTokenMessage);
     }
 
@@ -503,7 +503,7 @@ export class AuthService implements OnModuleInit {
       where: eq(users.id, userId),
     });
 
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !user.passwordHash) {
       throw new UnauthorizedException('Користувача не знайдено або деактивовано');
     }
 
@@ -569,7 +569,7 @@ export class AuthService implements OnModuleInit {
     const user = await this.db.query.users.findFirst({
       where: eq(users.id, userId),
     });
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !user.passwordHash) {
       throw new BadRequestException(invalidTokenMessage);
     }
 

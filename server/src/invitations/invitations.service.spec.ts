@@ -181,20 +181,45 @@ describe('InvitationsService', () => {
         samplePrograms,
         sampleSpecialties,
         sampleGroups,
-        // validateRows (4 queries)
-        [{ email: 'exists@kpi.ua' }],
+        // validateRows (users, students+users, open invitations for unactivated users)
         [
           {
+            id: 100,
+            email: 'exists@kpi.ua',
+            isActive: true,
+            passwordHash: 'argon2-hash',
+          },
+          {
+            id: 101,
             email: 'invited@kpi.ua',
+            isActive: false,
+            passwordHash: null,
+          },
+          {
+            id: 102,
+            email: 'expired@kpi.ua',
+            isActive: false,
+            passwordHash: null,
+          },
+        ],
+        [
+          {
+            userId: 100,
+            studentNumber: 'КВ00000001',
+            isActive: true,
+            passwordHash: 'argon2-hash',
+          },
+        ],
+        [
+          {
+            userId: 101,
             expiresAt: new Date(Date.now() + 3600_000).toISOString(),
           },
           {
-            email: 'expired@kpi.ua',
+            userId: 102,
             expiresAt: new Date(Date.now() - 3600_000).toISOString(),
           },
         ],
-        [{ studentNumber: 'КВ00000001' }],
-        [],
       ];
 
       const dbMock = {
@@ -297,7 +322,6 @@ describe('InvitationsService', () => {
         sampleSpecialties,
         sampleGroups,
         [],
-        [],
       ];
 
       const dbMock = {
@@ -344,22 +368,13 @@ describe('InvitationsService', () => {
 
       const baseRow = {
         id: 50,
+        userId: 500,
         email: 'user@kpi.ua',
         role: 'student' as const,
-        firstName: 'Іван',
-        lastName: 'Іваненко',
-        patronymic: null,
-        studentNumber: 'КВ1234',
-        groupId: 15,
-        orgUnitId: null,
-        position: null,
-        academicDegree: null,
-        academicTitle: null,
         tokenHash,
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
         invitedByUserId: 1,
         acceptedAt: null,
-        acceptedUserId: null,
         revokedAt: null,
         emailStatus: 'sent' as const,
         emailError: null,
@@ -371,7 +386,9 @@ describe('InvitationsService', () => {
       // Відкликане
       const serviceRevoked = createService({
         select: vi.fn(() =>
-          makeSelectChain([{ ...baseRow, revokedAt: new Date().toISOString() }]),
+          makeSelectChain([
+            { ...baseRow, userId: null, revokedAt: new Date().toISOString() },
+          ]),
         ),
       });
       await expect(
@@ -385,7 +402,6 @@ describe('InvitationsService', () => {
             {
               ...baseRow,
               acceptedAt: new Date().toISOString(),
-              acceptedUserId: 77,
             },
           ]),
         ),
@@ -405,7 +421,7 @@ describe('InvitationsService', () => {
       );
     });
 
-    it('створює користувача та профіль студента при acceptInvitation і повертає токени сесії', async () => {
+    it('активує попередньо створеного студента при acceptInvitation і повертає токени сесії', async () => {
       const token = await jwtService.signAsync(
         { sub: 77, jti: 'jti-accept', purpose: 'user-invitation' },
         { secret: 'invite-secret-test', expiresIn: '7d' },
@@ -415,22 +431,13 @@ describe('InvitationsService', () => {
 
       const invRow = {
         id: 77,
+        userId: 501,
         email: 'new.student@lll.kpi.ua',
         role: 'student' as const,
-        firstName: 'Марія',
-        lastName: 'Лисенко',
-        patronymic: 'Олегівна',
-        studentNumber: 'КВ99887766',
-        groupId: 15,
-        orgUnitId: null,
-        position: null,
-        academicDegree: null,
-        academicTitle: null,
         tokenHash,
         expiresAt: futureIso,
         invitedByUserId: 1,
         acceptedAt: null,
-        acceptedUserId: null,
         revokedAt: null,
         emailStatus: 'sent' as const,
         emailError: null,
@@ -439,43 +446,56 @@ describe('InvitationsService', () => {
         updatedAt: new Date().toISOString(),
       };
 
-      const txSelectQueue = [
-        [{ id: 15, isActive: true }], // перевірка активності групи
-        [], // перевірка унікальності email
-      ];
-
-      const insertedValues: unknown[] = [];
-      const txMock = {
-        execute: vi.fn().mockResolvedValue({
+      const executeQueue = [
+        {
           rows: [
             {
               id: 77,
+              user_id: 501,
               accepted_at: null,
               revoked_at: null,
               expires_at: futureIso,
               token_hash: tokenHash,
             },
           ],
-        }),
+        },
+        {
+          rows: [
+            {
+              id: 501,
+              email: 'new.student@lll.kpi.ua',
+              role: 'student',
+              is_active: false,
+              password_hash: null,
+            },
+          ],
+        },
+      ];
+
+      const txSelectQueue = [
+        [{ groupId: 15 }], // завантаження профілю студента
+        [{ id: 15, isActive: true }], // перевірка активності групи
+      ];
+
+      const updatedPayloads: Array<Record<string, unknown>> = [];
+      const txMock = {
+        execute: vi.fn(async () => executeQueue.shift() ?? { rows: [] }),
         select: vi.fn(() => makeSelectChain(txSelectQueue.shift() ?? [])),
-        insert: vi.fn(() => ({
-          values: vi.fn((vals: unknown) => {
-            insertedValues.push(vals);
+        update: vi.fn(() => ({
+          set: vi.fn((vals: Record<string, unknown>) => {
+            updatedPayloads.push(vals);
             return {
-              returning: vi.fn().mockResolvedValue([
-                {
-                  id: 501,
-                  email: 'new.student@lll.kpi.ua',
-                  role: 'student',
-                },
-              ]),
+              where: vi.fn(() => ({
+                returning: vi.fn().mockResolvedValue([
+                  {
+                    id: 501,
+                    email: 'new.student@lll.kpi.ua',
+                    role: 'student',
+                  },
+                ]),
+              })),
             };
           }),
-        })),
-        update: vi.fn(() => ({
-          set: vi.fn(() => ({
-            where: vi.fn().mockResolvedValue(undefined),
-          })),
         })),
       };
 
@@ -507,13 +527,13 @@ describe('InvitationsService', () => {
         'Mozilla/5.0',
         '127.0.0.1',
       );
-      // Перевіряємо, що було 2 вставки: users і students
-      expect(insertedValues).toHaveLength(2);
-      expect(insertedValues[1]).toEqual({
-        userId: 501,
-        studentNumber: 'КВ99887766',
-        groupId: 15,
+      // Перевіряємо 2 оновлення: активація users (passwordHash + isActive: true) та acceptedAt у user_invitations
+      expect(updatedPayloads).toHaveLength(2);
+      expect(updatedPayloads[0]).toMatchObject({
+        isActive: true,
       });
+      expect(typeof updatedPayloads[0].passwordHash).toBe('string');
+      expect(typeof updatedPayloads[1].acceptedAt).toBe('string');
     });
 
     it('викидає ConflictException при спробі створити одиночне запрошення з вже зайнятим email', async () => {
@@ -529,8 +549,14 @@ describe('InvitationsService', () => {
         samplePrograms,
         sampleSpecialties,
         sampleGroups,
-        [{ email: 'taken@kpi.ua' }],
-        [],
+        [
+          {
+            id: 300,
+            email: 'taken@kpi.ua',
+            isActive: true,
+            passwordHash: 'argon2-hash',
+          },
+        ],
       ];
       const dbMock = {
         select: vi.fn(() => makeSelectChain(selectQueue.shift() ?? [])),
@@ -559,26 +585,114 @@ describe('InvitationsService', () => {
         new ForbiddenException('Недостатньо прав'),
       );
 
+      const selectQueue = [
+        [
+          {
+            id: 88,
+            userId: 400,
+            email: 'other@kpi.ua',
+            role: 'supervisor',
+            invitedByUserId: 1,
+            acceptedAt: null,
+            revokedAt: null,
+          },
+        ],
+        [{ orgUnitId: 99 }],
+      ];
+
       const dbMock = {
-        select: vi.fn(() =>
-          makeSelectChain([
-            {
-              id: 88,
-              role: 'supervisor',
-              orgUnitId: 99,
-              groupId: null,
-              invitedByUserId: 1,
-              acceptedAt: null,
-              revokedAt: null,
-            },
-          ]),
-        ),
+        select: vi.fn(() => makeSelectChain(selectQueue.shift() ?? [])),
       };
 
       const service = createService(dbMock);
       await expect(service.revoke(2, 88)).rejects.toBeInstanceOf(
         ForbiddenException,
       );
+    });
+
+    it('відкликає запрошення та видаляє неактивовану чернетку користувача у транзакції', async () => {
+      const superAdmin: AdminActor = {
+        userId: 1,
+        isSuperAdmin: true,
+        orgUnitId: null,
+      };
+      orgScopeMock.getAdminActor.mockResolvedValue(superAdmin);
+
+      const nowIso = new Date().toISOString();
+      const futureIso = new Date(Date.now() + 86_400_000).toISOString();
+      const selectQueue = [
+        // findInvitationAndAssertScope
+        [
+          {
+            id: 91,
+            userId: 601,
+            email: 'draft@kpi.ua',
+            role: 'student',
+            invitedByUserId: 1,
+            acceptedAt: null,
+            revokedAt: null,
+            expiresAt: futureIso,
+          },
+        ],
+        // loadInvitationViewsByIds -> userInvitations
+        [
+          {
+            id: 91,
+            userId: null,
+            email: 'draft@kpi.ua',
+            role: 'student',
+            expiresAt: futureIso,
+            acceptedAt: null,
+            revokedAt: nowIso,
+            invitedByUserId: 1,
+            emailStatus: 'sent',
+            emailError: null,
+            emailSentAt: nowIso,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+        ],
+        // hydrateInvitationViews -> inviterRows
+        [
+          {
+            id: 1,
+            firstName: 'Адмін',
+            lastName: 'Головний',
+            patronymic: null,
+          },
+        ],
+      ];
+
+      const txUpdateSet = vi.fn(() => ({
+        where: vi.fn().mockResolvedValue(undefined),
+      }));
+      const txDeleteWhere = vi.fn().mockResolvedValue(undefined);
+      const txMock = {
+        update: vi.fn(() => ({ set: txUpdateSet })),
+        delete: vi.fn(() => ({ where: txDeleteWhere })),
+      };
+
+      const dbMock = {
+        select: vi.fn(() => makeSelectChain(selectQueue.shift() ?? [])),
+        transaction: vi.fn(
+          async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock),
+        ),
+      };
+
+      const service = createService(dbMock);
+      const revoked = await service.revoke(1, 91);
+
+      expect(txUpdateSet).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: null,
+        }),
+      );
+      expect(txMock.delete).toHaveBeenCalledTimes(1);
+      expect(txDeleteWhere).toHaveBeenCalledTimes(1);
+      expect(revoked.status).toBe('revoked');
+      expect(revoked.email).toBe('draft@kpi.ua');
+      expect(revoked.firstName).toBe('');
+      expect(revoked.lastName).toBe('');
     });
   });
 });

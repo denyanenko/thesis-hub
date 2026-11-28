@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
+import {
+    keepPreviousData,
+    useQuery,
+    useQueryClient,
+} from '@tanstack/react-query';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
@@ -31,14 +36,17 @@ interface FeedbackBanner {
 
 export default function InvitationsPage() {
     const queryClient = useQueryClient();
+    const [searchParams] = useSearchParams();
 
-    const [activeTab, setActiveTab] = useState<ActiveTab>('registry');
+    const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
+        searchParams.get('tab') === 'bulk' ? 'bulk' : 'registry',
+    );
     const [showSingleModal, setShowSingleModal] = useState(false);
     const [roleFilter, setRoleFilter] = useState<UserRole | ''>('');
     const [statusFilter, setStatusFilter] = useState<
         InvitationLifecycleStatus | ''
     >('');
-    const [search, setSearch] = useState('');
+    const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
     const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
     const catalogQuery = useQuery({
@@ -58,6 +66,7 @@ export default function InvitationsPage() {
                 status: statusFilter,
                 search,
             }),
+        placeholderData: keepPreviousData,
         // Автоматично оновлюємо реєстр, доки триває фонова відправка листів
         refetchInterval: (query) => {
             const pendingCount = query.state.data?.stats.emailPending ?? 0;
@@ -263,6 +272,10 @@ export default function InvitationsPage() {
                     items={invitationsQuery.data?.items ?? []}
                     stats={stats}
                     loading={invitationsQuery.isPending}
+                    isSearching={
+                        invitationsQuery.isFetching &&
+                        !invitationsQuery.isPending
+                    }
                     error={
                         invitationsQuery.error instanceof Error
                             ? invitationsQuery.error.message

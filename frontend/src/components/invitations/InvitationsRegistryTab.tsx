@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
@@ -17,6 +18,9 @@ import {
     type InvitationListItem,
     type InvitationListStats,
 } from '../../api/invitations';
+import SearchInput from '../SearchInput';
+import { useIsDesktop } from '../../hooks/useMediaQuery';
+import { useProgressiveList } from '../../hooks/useProgressiveList';
 import {
     EMAIL_STATUS_LABELS,
     EMAIL_STATUS_VARIANTS,
@@ -33,6 +37,7 @@ interface InvitationsRegistryTabProps {
     items: InvitationListItem[];
     stats: InvitationListStats | undefined;
     loading: boolean;
+    isSearching?: boolean;
     error: string | null;
     roleFilter: UserRole | '';
     statusFilter: InvitationLifecycleStatus | '';
@@ -44,6 +49,14 @@ interface InvitationsRegistryTabProps {
 }
 
 function renderBindingSummary(item: InvitationListItem) {
+    if (item.status === 'revoked' && !item.firstName && !item.lastName) {
+        return (
+            <div className="small text-muted fst-italic">
+                Чернетку облікового запису видалено
+            </div>
+        );
+    }
+
     if (item.role === 'student') {
         return (
             <div className="small">
@@ -85,6 +98,7 @@ export default function InvitationsRegistryTab({
     items,
     stats,
     loading,
+    isSearching = false,
     error,
     roleFilter,
     statusFilter,
@@ -94,11 +108,21 @@ export default function InvitationsRegistryTab({
     onSearchChange,
     onChanged,
 }: InvitationsRegistryTabProps) {
+    const isDesktop = useIsDesktop();
     const [busyId, setBusyId] = useState<number | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const [revokeTarget, setRevokeTarget] = useState<InvitationListItem | null>(
         null,
     );
+
+    const {
+        visibleItems,
+        hasMore,
+        remainingCount,
+        nextBatchSize,
+        loadMore,
+        sentinelRef,
+    } = useProgressiveList(items, { initialCount: 50, step: 50 });
 
     const handleResend = async (item: InvitationListItem) => {
         setBusyId(item.id);
@@ -184,11 +208,13 @@ export default function InvitationsRegistryTab({
                             <Form.Label className="small text-muted mb-1">
                                 Пошук
                             </Form.Label>
-                            <Form.Control
-                                type="search"
-                                placeholder="Email, ПІБ, група, підрозділ або № студентського…"
+                            <SearchInput
                                 value={search}
-                                onChange={(e) => onSearchChange(e.target.value)}
+                                onCommit={onSearchChange}
+                                isLoading={isSearching}
+                                delayMs={280}
+                                placeholder="Email, ПІБ, група, підрозділ або № студентського…"
+                                ariaLabel="Пошук запрошень"
                             />
                         </Col>
                         <Col sm={6} md={3}>
@@ -245,69 +271,269 @@ export default function InvitationsRegistryTab({
                     <Spinner animation="border" variant="primary" />
                 </div>
             ) : items.length === 0 ? (
-                <Card className="border-0 shadow-sm">
+                <Card
+                    className="border-0 shadow-sm"
+                    style={
+                        isSearching
+                            ? { opacity: 0.65, transition: 'opacity 120ms ease' }
+                            : undefined
+                    }
+                >
                     <Card.Body className="text-center py-5 text-muted">
                         <i className="bi bi-envelope-paper fs-1 d-block mb-2" />
                         Запрошень за обраними фільтрами не знайдено.
                     </Card.Body>
                 </Card>
             ) : (
-                <>
-                    {/* Десктопна таблиця */}
-                    <Card className="border-0 shadow-sm d-none d-lg-block">
-                        <Table hover responsive className="mb-0 align-middle">
-                            <thead className="table-light">
-                                <tr>
-                                    <th>Користувач</th>
-                                    <th>Роль та привʼязка</th>
-                                    <th>Статус</th>
-                                    <th>Термін / Активація</th>
-                                    <th className="text-end">Дії</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {items.map((item) => {
-                                    const canResend =
-                                        item.status === 'pending' ||
-                                        item.status === 'expired';
-                                    const canRevoke =
-                                        item.status === 'pending' ||
-                                        item.status === 'expired';
-                                    const isBusy = busyId === item.id;
+                <div
+                    style={
+                        isSearching
+                            ? { opacity: 0.65, transition: 'opacity 120ms ease' }
+                            : undefined
+                    }
+                >
+                    {isDesktop ? (
+                        /* Десктопна таблиця */
+                        <Card className="border-0 shadow-sm">
+                            <Table hover responsive className="mb-0 align-middle">
+                                <thead className="table-light">
+                                    <tr>
+                                        <th>Користувач</th>
+                                        <th>Роль та привʼязка</th>
+                                        <th>Статус</th>
+                                        <th>Термін / Активація</th>
+                                        <th className="text-end">Дії</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {visibleItems.map((item) => {
+                                        const canResend =
+                                            item.status === 'pending' ||
+                                            item.status === 'expired';
+                                        const canRevoke =
+                                            item.status === 'pending' ||
+                                            item.status === 'expired';
+                                        const hasUserRecord =
+                                            item.status !== 'revoked' ||
+                                            Boolean(item.firstName || item.lastName);
+                                        const isBusy = busyId === item.id;
+                                        const fullName = formatFullName(
+                                            item.lastName,
+                                            item.firstName,
+                                            item.patronymic,
+                                        );
 
-                                    return (
-                                        <tr key={item.id}>
-                                            <td>
-                                                <div className="fw-semibold text-break">
-                                                    {formatFullName(
-                                                        item.lastName,
-                                                        item.firstName,
-                                                        item.patronymic,
+                                        return (
+                                            <tr key={item.id}>
+                                                <td>
+                                                    <div className="fw-semibold text-break">
+                                                        {fullName || item.email}
+                                                    </div>
+                                                    {fullName && (
+                                                        <div className="small text-muted text-break">
+                                                            {item.email}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td>
+                                                    <Badge
+                                                        bg={
+                                                            USER_ROLE_BADGE_VARIANTS[
+                                                                item.role
+                                                            ]
+                                                        }
+                                                        className="mb-1"
+                                                    >
+                                                        {
+                                                            USER_ROLE_LABELS[
+                                                                item.role
+                                                            ]
+                                                        }
+                                                    </Badge>
+                                                    {renderBindingSummary(item)}
+                                                </td>
+                                                <td>
+                                                    <div className="d-flex flex-column align-items-start gap-1">
+                                                        <Badge
+                                                            bg={
+                                                                INVITATION_STATUS_VARIANTS[
+                                                                    item.status
+                                                                ]
+                                                            }
+                                                            text={
+                                                                item.status ===
+                                                                'pending'
+                                                                    ? 'dark'
+                                                                    : undefined
+                                                            }
+                                                        >
+                                                            {
+                                                                INVITATION_STATUS_LABELS[
+                                                                    item.status
+                                                                ]
+                                                            }
+                                                        </Badge>
+                                                        <Badge
+                                                            bg={
+                                                                EMAIL_STATUS_VARIANTS[
+                                                                    item.emailStatus
+                                                                ]
+                                                            }
+                                                            className="fw-normal"
+                                                        >
+                                                            {
+                                                                EMAIL_STATUS_LABELS[
+                                                                    item.emailStatus
+                                                                ]
+                                                            }
+                                                        </Badge>
+                                                        {item.emailStatus ===
+                                                            'failed' &&
+                                                            item.emailError && (
+                                                                <div className="small text-danger text-break">
+                                                                    {
+                                                                        item.emailError
+                                                                    }
+                                                                </div>
+                                                            )}
+                                                    </div>
+                                                </td>
+                                                <td className="small text-muted">
+                                                    {item.acceptedAt ? (
+                                                        <div>
+                                                            Прийнято:{' '}
+                                                            <span className="text-body">
+                                                                {formatDateTime(
+                                                                    item.acceptedAt,
+                                                                )}
+                                                            </span>
+                                                        </div>
+                                                    ) : item.revokedAt ? (
+                                                        <div>
+                                                            Відкликано:{' '}
+                                                            <span className="text-body">
+                                                                {formatDateTime(
+                                                                    item.revokedAt,
+                                                                )}
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <div>
+                                                            Дійсне до:{' '}
+                                                            <span className="text-body">
+                                                                {formatDateTime(
+                                                                    item.expiresAt,
+                                                                )}
+                                                            </span>
+                                                        </div>
+                                                    )}
+                                                    {item.invitedByName && (
+                                                        <div>
+                                                            Ким:{' '}
+                                                            {item.invitedByName}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td className="text-end text-nowrap">
+                                                    {hasUserRecord && (
+                                                        <Link
+                                                            to={`/admin/users?q=${encodeURIComponent(item.email)}`}
+                                                            className="btn btn-outline-secondary btn-sm me-1"
+                                                            title="Відкрити користувача в розділі «Користувачі»"
+                                                        >
+                                                            <i className="bi bi-person-vcard" />
+                                                        </Link>
+                                                    )}
+                                                    {canResend && (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline-primary"
+                                                            className="me-1"
+                                                            disabled={isBusy}
+                                                            onClick={() =>
+                                                                handleResend(item)
+                                                            }
+                                                            title="Перевипустити посилання й надіслати лист повторно"
+                                                        >
+                                                            {isBusy ? (
+                                                                <Spinner size="sm" />
+                                                            ) : (
+                                                                <>
+                                                                    <i className="bi bi-arrow-repeat me-1" />
+                                                                    Повторити
+                                                                </>
+                                                            )}
+                                                        </Button>
+                                                    )}
+                                                    {canRevoke && (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline-danger"
+                                                            disabled={isBusy}
+                                                            onClick={() =>
+                                                                setRevokeTarget(
+                                                                    item,
+                                                                )
+                                                            }
+                                                        >
+                                                            <i className="bi bi-x-circle me-1" />
+                                                            Відкликати
+                                                        </Button>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </Table>
+                        </Card>
+                    ) : (
+                        /* Мобільні картки */
+                        <div className="d-flex flex-column gap-2">
+                            {visibleItems.map((item) => {
+                                const canAct =
+                                    item.status === 'pending' ||
+                                    item.status === 'expired';
+                                const hasUserRecord =
+                                    item.status !== 'revoked' ||
+                                    Boolean(item.firstName || item.lastName);
+                                const isBusy = busyId === item.id;
+                                const fullName = formatFullName(
+                                    item.lastName,
+                                    item.firstName,
+                                    item.patronymic,
+                                );
+                                return (
+                                    <Card
+                                        key={item.id}
+                                        className="border-0 shadow-sm"
+                                    >
+                                        <Card.Body className="p-3">
+                                            <div className="d-flex flex-wrap justify-content-between gap-2 mb-1">
+                                                <div>
+                                                    <div className="fw-semibold text-break">
+                                                        {fullName || item.email}
+                                                    </div>
+                                                    {fullName && (
+                                                        <div className="small text-muted text-break">
+                                                            {item.email}
+                                                        </div>
                                                     )}
                                                 </div>
-                                                <div className="small text-muted text-break">
-                                                    {item.email}
-                                                </div>
-                                            </td>
-                                            <td>
-                                                <Badge
-                                                    bg={
-                                                        USER_ROLE_BADGE_VARIANTS[
-                                                            item.role
-                                                        ]
-                                                    }
-                                                    className="mb-1"
-                                                >
-                                                    {
-                                                        USER_ROLE_LABELS[
-                                                            item.role
-                                                        ]
-                                                    }
-                                                </Badge>
-                                                {renderBindingSummary(item)}
-                                            </td>
-                                            <td>
-                                                <div className="d-flex flex-column align-items-start gap-1">
+                                                <div className="d-flex flex-wrap gap-1 align-items-start">
+                                                    <Badge
+                                                        bg={
+                                                            USER_ROLE_BADGE_VARIANTS[
+                                                                item.role
+                                                            ]
+                                                        }
+                                                    >
+                                                        {
+                                                            USER_ROLE_LABELS[
+                                                                item.role
+                                                            ]
+                                                        }
+                                                    </Badge>
                                                     <Badge
                                                         bg={
                                                             INVITATION_STATUS_VARIANTS[
@@ -327,13 +553,22 @@ export default function InvitationsRegistryTab({
                                                             ]
                                                         }
                                                     </Badge>
+                                                </div>
+                                            </div>
+
+                                            <div className="my-2">
+                                                {renderBindingSummary(item)}
+                                            </div>
+
+                                            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 small text-muted pt-2 border-top">
+                                                <div>
                                                     <Badge
                                                         bg={
                                                             EMAIL_STATUS_VARIANTS[
                                                                 item.emailStatus
                                                             ]
                                                         }
-                                                        className="fw-normal"
+                                                        className="fw-normal me-2"
                                                     >
                                                         {
                                                             EMAIL_STATUS_LABELS[
@@ -341,219 +576,79 @@ export default function InvitationsRegistryTab({
                                                             ]
                                                         }
                                                     </Badge>
-                                                    {item.emailStatus ===
-                                                        'failed' &&
-                                                        item.emailError && (
-                                                            <div className="small text-danger text-break">
-                                                                {
-                                                                    item.emailError
-                                                                }
-                                                            </div>
-                                                        )}
+                                                    <span>
+                                                        {item.acceptedAt
+                                                            ? `Прийнято ${formatDateTime(item.acceptedAt)}`
+                                                            : item.revokedAt
+                                                              ? `Відкликано ${formatDateTime(item.revokedAt)}`
+                                                              : `До ${formatDateTime(item.expiresAt)}`}
+                                                    </span>
                                                 </div>
-                                            </td>
-                                            <td className="small text-muted">
-                                                {item.acceptedAt ? (
-                                                    <div>
-                                                        Прийнято:{' '}
-                                                        <span className="text-body">
-                                                            {formatDateTime(
-                                                                item.acceptedAt,
-                                                            )}
-                                                        </span>
-                                                    </div>
-                                                ) : item.revokedAt ? (
-                                                    <div>
-                                                        Відкликано:{' '}
-                                                        <span className="text-body">
-                                                            {formatDateTime(
-                                                                item.revokedAt,
-                                                            )}
-                                                        </span>
-                                                    </div>
-                                                ) : (
-                                                    <div>
-                                                        Дійсне до:{' '}
-                                                        <span className="text-body">
-                                                            {formatDateTime(
-                                                                item.expiresAt,
-                                                            )}
-                                                        </span>
-                                                    </div>
-                                                )}
-                                                {item.invitedByName && (
-                                                    <div>
-                                                        Ким:{' '}
-                                                        {item.invitedByName}
-                                                    </div>
-                                                )}
-                                            </td>
-                                            <td className="text-end text-nowrap">
-                                                {canResend && (
-                                                    <Button
-                                                        size="sm"
-                                                        variant="outline-primary"
-                                                        className="me-1"
-                                                        disabled={isBusy}
-                                                        onClick={() =>
-                                                            handleResend(item)
-                                                        }
-                                                        title="Перевипустити посилання й надіслати лист повторно"
-                                                    >
-                                                        {isBusy ? (
-                                                            <Spinner size="sm" />
-                                                        ) : (
+                                                {(canAct || hasUserRecord) && (
+                                                    <div className="d-flex flex-wrap gap-1">
+                                                        {hasUserRecord && (
+                                                            <Link
+                                                                to={`/admin/users?q=${encodeURIComponent(item.email)}`}
+                                                                className="btn btn-outline-secondary btn-sm"
+                                                            >
+                                                                <i className="bi bi-person-vcard me-1" />
+                                                                Користувач
+                                                            </Link>
+                                                        )}
+                                                        {canAct && (
                                                             <>
-                                                                <i className="bi bi-arrow-repeat me-1" />
-                                                                Повторити
+                                                                <Button
+                                                                    size="sm"
+                                                                    variant="outline-primary"
+                                                                    disabled={isBusy}
+                                                                    onClick={() =>
+                                                                        handleResend(item)
+                                                                    }
+                                                                >
+                                                                    Повторити
+                                                                </Button>
+                                                                <Button
+                                                                    size="sm"
+                                                                    variant="outline-danger"
+                                                                    disabled={isBusy}
+                                                                    onClick={() =>
+                                                                        setRevokeTarget(
+                                                                            item,
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    Відкликати
+                                                                </Button>
                                                             </>
                                                         )}
-                                                    </Button>
+                                                    </div>
                                                 )}
-                                                {canRevoke && (
-                                                    <Button
-                                                        size="sm"
-                                                        variant="outline-danger"
-                                                        disabled={isBusy}
-                                                        onClick={() =>
-                                                            setRevokeTarget(
-                                                                item,
-                                                            )
-                                                        }
-                                                    >
-                                                        <i className="bi bi-x-circle me-1" />
-                                                        Відкликати
-                                                    </Button>
-                                                )}
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
-                            </tbody>
-                        </Table>
-                    </Card>
-
-                    {/* Мобільні картки */}
-                    <div className="d-flex flex-column gap-2 d-lg-none">
-                        {items.map((item) => {
-                            const canAct =
-                                item.status === 'pending' ||
-                                item.status === 'expired';
-                            const isBusy = busyId === item.id;
-                            return (
-                                <Card
-                                    key={item.id}
-                                    className="border-0 shadow-sm"
-                                >
-                                    <Card.Body className="p-3">
-                                        <div className="d-flex flex-wrap justify-content-between gap-2 mb-1">
-                                            <div>
-                                                <div className="fw-semibold text-break">
-                                                    {formatFullName(
-                                                        item.lastName,
-                                                        item.firstName,
-                                                        item.patronymic,
-                                                    )}
-                                                </div>
-                                                <div className="small text-muted text-break">
-                                                    {item.email}
-                                                </div>
                                             </div>
-                                            <div className="d-flex flex-wrap gap-1 align-items-start">
-                                                <Badge
-                                                    bg={
-                                                        USER_ROLE_BADGE_VARIANTS[
-                                                            item.role
-                                                        ]
-                                                    }
-                                                >
-                                                    {
-                                                        USER_ROLE_LABELS[
-                                                            item.role
-                                                        ]
-                                                    }
-                                                </Badge>
-                                                <Badge
-                                                    bg={
-                                                        INVITATION_STATUS_VARIANTS[
-                                                            item.status
-                                                        ]
-                                                    }
-                                                    text={
-                                                        item.status ===
-                                                        'pending'
-                                                            ? 'dark'
-                                                            : undefined
-                                                    }
-                                                >
-                                                    {
-                                                        INVITATION_STATUS_LABELS[
-                                                            item.status
-                                                        ]
-                                                    }
-                                                </Badge>
-                                            </div>
-                                        </div>
+                                        </Card.Body>
+                                    </Card>
+                                );
+                            })}
+                        </div>
+                    )}
 
-                                        <div className="my-2">
-                                            {renderBindingSummary(item)}
-                                        </div>
-
-                                        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 small text-muted pt-2 border-top">
-                                            <div>
-                                                <Badge
-                                                    bg={
-                                                        EMAIL_STATUS_VARIANTS[
-                                                            item.emailStatus
-                                                        ]
-                                                    }
-                                                    className="fw-normal me-2"
-                                                >
-                                                    {
-                                                        EMAIL_STATUS_LABELS[
-                                                            item.emailStatus
-                                                        ]
-                                                    }
-                                                </Badge>
-                                                <span>
-                                                    {item.acceptedAt
-                                                        ? `Прийнято ${formatDateTime(item.acceptedAt)}`
-                                                        : `До ${formatDateTime(item.expiresAt)}`}
-                                                </span>
-                                            </div>
-                                            {canAct && (
-                                                <div className="d-flex gap-1">
-                                                    <Button
-                                                        size="sm"
-                                                        variant="outline-primary"
-                                                        disabled={isBusy}
-                                                        onClick={() =>
-                                                            handleResend(item)
-                                                        }
-                                                    >
-                                                        Повторити
-                                                    </Button>
-                                                    <Button
-                                                        size="sm"
-                                                        variant="outline-danger"
-                                                        disabled={isBusy}
-                                                        onClick={() =>
-                                                            setRevokeTarget(
-                                                                item,
-                                                            )
-                                                        }
-                                                    >
-                                                        Відкликати
-                                                    </Button>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </Card.Body>
-                                </Card>
-                            );
-                        })}
+                    <div ref={sentinelRef} />
+                    <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 small text-muted mt-3">
+                        <span>
+                            Показано: <strong>{visibleItems.length}</strong> із{' '}
+                            <strong>{items.length}</strong>
+                        </span>
+                        {hasMore && (
+                            <Button
+                                size="sm"
+                                variant="outline-secondary"
+                                onClick={loadMore}
+                            >
+                                Показати ще {nextBatchSize} (залишилось{' '}
+                                {remainingCount})
+                            </Button>
+                        )}
                     </div>
-                </>
+                </div>
             )}
 
             <Modal
@@ -577,8 +672,12 @@ export default function InvitationsRegistryTab({
                                     revokeTarget.patronymic,
                                 )}
                             </strong>{' '}
-                            (<code>{revokeTarget.email}</code>) стане недійсним.
-                            За потреби ви зможете створити нове запрошення
+                            (<code>{revokeTarget.email}</code>) стане недійсним,
+                            а неактивований обліковий запис буде видалено (пошта
+                            {revokeTarget.role === 'student'
+                                ? ' та номер студентського квитка звільняться'
+                                : ' звільниться'}
+                            ). За потреби ви зможете створити нове запрошення
                             пізніше.
                         </>
                     )}

@@ -9,7 +9,15 @@ import {
   USER_ROLE_LABELS_UA,
   type BulkInvitationRowInput,
   type InvitationCatalog,
+  type ParsedSpreadsheetResult,
+  type ParsedTemplateMetadata,
+  type TemplateScopeContext,
 } from './invitations.types.js';
+
+const META_SHEET_NAME = '_ThesisHubMeta';
+const HEADER_SCAN_LIMIT = 12;
+const HEADER_PICKER_CELL = 'B2';
+const CELL_REF_REGEX = /^[A-Z]{1,3}\d{1,3}$/;
 
 type CanonicalField =
   | 'email'
@@ -65,6 +73,34 @@ const ROLE_COLUMNS: Record<UserRole, ColumnSpec[]> = {
     { key: 'position', header: 'Посада', width: 30 },
   ],
 };
+
+const ROLE_PLURAL_LABELS_UA: Record<UserRole, string> = {
+  student: 'Студенти',
+  supervisor: 'Наукові керівники',
+  admin: 'Адміністратори',
+};
+
+const VALID_ROLES = new Set<string>(['student', 'supervisor', 'admin']);
+const VALID_META_LAYOUTS = new Set<string>([
+  'fixed',
+  'header-picker',
+  'column',
+]);
+
+const STUDENT_HEADER_PICKER_LABELS = new Set([
+  'група',
+  'академічна група',
+  'group',
+]);
+
+const ORG_UNIT_HEADER_PICKER_LABELS = new Set([
+  'кафедра',
+  'підрозділ',
+  'структурний підрозділ',
+  'підрозділ (або головний адмін)',
+  'department',
+  'orgunit',
+]);
 
 const HEADER_ALIASES: Record<string, CanonicalField> = {
   email: 'email',
@@ -138,6 +174,10 @@ function normalizeHeader(raw: string): string {
     .toLowerCase();
 }
 
+function normalizeLabelKey(raw: string): string {
+  return normalizeHeader(raw).replaceAll(':', '').trim();
+}
+
 function cellValueToString(value: ExcelJS.CellValue): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'string') return value.trim();
@@ -194,10 +234,15 @@ function detectCsvDelimiter(headerLine: string): string {
  */
 function parseCsvMatrix(content: string): string[][] {
   const cleaned = content.replace(/^\uFEFF/, '');
-  const firstNewline = cleaned.search(/\r?\n/);
-  const headerSample =
-    firstNewline === -1 ? cleaned : cleaned.slice(0, firstNewline);
-  const delimiter = detectCsvDelimiter(headerSample);
+  const lines = cleaned.split(/\r?\n/);
+  const sampleLine =
+    lines.find(
+      (line) =>
+        line.includes(';') || line.includes(',') || line.includes('\t'),
+    ) ??
+    lines[0] ??
+    '';
+  const delimiter = detectCsvDelimiter(sampleLine);
 
   const rows: string[][] = [];
   let currentRow: string[] = [];
@@ -251,39 +296,240 @@ function parseCsvMatrix(content: string): string[][] {
   return rows;
 }
 
+function mapRowHeaders(values: string[]): Map<number, CanonicalField> {
+  const columnMap = new Map<number, CanonicalField>();
+  values.forEach((cell, idx) => {
+    const normalized = normalizeHeader(cell);
+    const mapped = HEADER_ALIASES[normalized];
+    if (mapped && !Array.from(columnMap.values()).includes(mapped)) {
+      columnMap.set(idx, mapped);
+    }
+  });
+  return columnMap;
+}
+
+function extractHeaderPickerFallback(
+  rowsBeforeHeader: Array<{ rowNumber: number; values: string[] }>,
+  role: UserRole,
+): string | undefined {
+  const labelSet =
+    role === 'student'
+      ? STUDENT_HEADER_PICKER_LABELS
+      : ORG_UNIT_HEADER_PICKER_LABELS;
+
+  for (const row of rowsBeforeHeader) {
+    const nonEmptyCells = row.values
+      .map((val, idx) => ({ idx, val: val.trim() }))
+      .filter((entry) => entry.val.length > 0);
+    if (nonEmptyCells.length < 2) continue;
+
+    const firstKey = normalizeLabelKey(nonEmptyCells[0].val);
+    if (labelSet.has(firstKey)) {
+      const picked = nonEmptyCells[1].val;
+      if (picked) return picked;
+    }
+  }
+  return undefined;
+}
+
+function columnNumberToLetter(colNumber: number): string {
+  return String.fromCharCode(64 + colNumber);
+}
+
 @Injectable()
 export class InvitationSpreadsheetService {
   /**
-   * Генерує динамічний .xlsx-шаблон для обраної ролі з випадаючими списками
-   * груп / кафедр / підрозділів у межах прав поточного адміністратора.
+   * Генерує динамічний .xlsx-шаблон для обраної ролі у трьох режимах:
+   * 1. `fixed`: привʼязка вже зафіксована (1 варіант у межах прав або явний groupId) —
+   *    у шапці вказано фіксовану групу/кафедру/підрозділ, без колонки й без «Довідника».
+   * 2. `header-picker`: одна клітинка вибору вгорі (B2) з випадаючим списком із «Довідника»,
+   *    без зайвої колонки в таблиці (зручно для розсилки старостам груп або на кафедри).
+   * 3. `column`: класична таблиця з колонкою вибору в кожному рядку (зведений список).
    */
   async generateTemplateBuffer(
     role: UserRole,
     catalog: InvitationCatalog,
+    context?: TemplateScopeContext,
   ): Promise<Buffer> {
+    const fixedGroup =
+      context?.fixedGroup ??
+      (role === 'student' && catalog.groups.length === 1
+        ? catalog.groups[0]
+        : undefined);
+
+    const fixedOrgUnit =
+      context?.fixedOrgUnit ??
+      (role === 'supervisor' && catalog.departments.length === 1
+        ? catalog.departments[0]
+        : role === 'admin' &&
+            !catalog.isSuperAdmin &&
+            catalog.orgUnits.length === 1
+          ? catalog.orgUnits[0]
+          : undefined);
+
+    const isFixedTarget = Boolean(fixedGroup || fixedOrgUnit);
+    const isHeaderPicker =
+      !isFixedTarget && Boolean(context?.singleTargetHeader);
+    const hasTopHeaderBlock = isFixedTarget || isHeaderPicker;
+
+    const allColumns = ROLE_COLUMNS[role];
+    const columns = hasTopHeaderBlock
+      ? allColumns.filter((col) =>
+          role === 'student'
+            ? col.key !== 'groupRef'
+            : col.key !== 'orgUnitRef',
+        )
+      : allColumns;
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'Thesis Hub';
     workbook.created = new Date();
 
+    const headerRowIndex = hasTopHeaderBlock ? 4 : 1;
     const dataSheet = workbook.addWorksheet('Дані', {
-      views: [{ state: 'frozen', ySplit: 1 }],
+      views: [{ state: 'frozen', ySplit: headerRowIndex }],
     });
-    const refSheet = workbook.addWorksheet('Довідник', {
-      views: [{ state: 'frozen', ySplit: 1 }],
-    });
-    const helpSheet = workbook.addWorksheet('Інструкція');
 
-    const columns = ROLE_COLUMNS[role];
-    dataSheet.columns = columns.map((col) => ({
-      header:
-        role === 'admin' && col.key === 'orgUnitRef' && catalog.isSuperAdmin
-          ? 'Підрозділ (або Головний адмін)'
-          : col.header,
-      key: col.key,
-      width: col.width,
-    }));
+    const fixedLabel = fixedGroup
+      ? `${fixedGroup.name} — ${fixedGroup.educationalProgramName} (${DEGREE_LEVEL_LABELS_UA[fixedGroup.degreeLevel]})`
+      : fixedOrgUnit
+        ? fixedOrgUnit.shortName
+          ? `${fixedOrgUnit.name} (${fixedOrgUnit.shortName})`
+          : fixedOrgUnit.name
+        : undefined;
 
-    const headerRow = dataSheet.getRow(1);
+    const targetLabelNoun =
+      role === 'student'
+        ? 'Академічна група'
+        : role === 'supervisor'
+          ? 'Кафедра'
+          : 'Підрозділ';
+    const targetAccusative =
+      role === 'student'
+        ? 'групу'
+        : role === 'supervisor'
+          ? 'кафедру'
+          : 'підрозділ';
+
+    if (hasTopHeaderBlock) {
+      dataSheet.columns = columns.map((col) => ({
+        key: col.key,
+        width: col.width,
+      }));
+
+      const lastColLetter = columnNumberToLetter(columns.length);
+
+      // Рядок 1: контекстний банер шаблону
+      dataSheet.mergeCells(`A1:${lastColLetter}1`);
+      const bannerCell = dataSheet.getCell('A1');
+      const scopeSuffix = context?.scopeUnitLabel
+        ? ` · ${context.scopeUnitLabel}`
+        : '';
+      bannerCell.value = `Шаблон запрошення: ${ROLE_PLURAL_LABELS_UA[role]}${scopeSuffix}`;
+      bannerCell.font = { bold: true, color: { argb: 'FF084298' }, size: 12 };
+      bannerCell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFE7F1FF' },
+      };
+      bannerCell.alignment = {
+        vertical: 'middle',
+        horizontal: 'left',
+        wrapText: true,
+      };
+      dataSheet.getRow(1).height = 26;
+
+      // Рядок 2: мітка + зафіксоване значення або клітинка вибору B2
+      const isRequiredInHeader = !(role === 'admin' && catalog.isSuperAdmin);
+      const labelCell = dataSheet.getCell('A2');
+      labelCell.value = `${targetLabelNoun}${isHeaderPicker && isRequiredInHeader ? ' *' : ''}:`;
+      labelCell.font = { bold: true, color: { argb: 'FF212529' }, size: 11 };
+      labelCell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFE9ECEF' },
+      };
+      labelCell.alignment = { vertical: 'middle', horizontal: 'left' };
+      labelCell.border = {
+        top: { style: 'thin', color: { argb: 'FFADB5BD' } },
+        bottom: { style: 'thin', color: { argb: 'FFADB5BD' } },
+        left: { style: 'thin', color: { argb: 'FFADB5BD' } },
+        right: { style: 'thin', color: { argb: 'FFADB5BD' } },
+      };
+
+      dataSheet.mergeCells(`B2:${lastColLetter}2`);
+      const valueCell = dataSheet.getCell(HEADER_PICKER_CELL);
+      if (isFixedTarget && fixedLabel) {
+        valueCell.value = fixedLabel;
+        valueCell.font = { bold: true, color: { argb: 'FF084298' }, size: 11 };
+        valueCell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFF0F6FF' },
+        };
+        valueCell.border = {
+          top: { style: 'thin', color: { argb: 'FF9EC5FE' } },
+          bottom: { style: 'thin', color: { argb: 'FF9EC5FE' } },
+          left: { style: 'thin', color: { argb: 'FF9EC5FE' } },
+          right: { style: 'thin', color: { argb: 'FF9EC5FE' } },
+        };
+      } else {
+        valueCell.value = null;
+        valueCell.font = { bold: true, color: { argb: 'FF212529' }, size: 11 };
+        valueCell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFFFF8DB' },
+        };
+        valueCell.border = {
+          top: { style: 'medium', color: { argb: 'FF0D6EFD' } },
+          bottom: { style: 'medium', color: { argb: 'FF0D6EFD' } },
+          left: { style: 'medium', color: { argb: 'FF0D6EFD' } },
+          right: { style: 'medium', color: { argb: 'FF0D6EFD' } },
+        };
+      }
+      valueCell.alignment = {
+        vertical: 'middle',
+        horizontal: 'left',
+        wrapText: true,
+      };
+      dataSheet.getRow(2).height = 26;
+
+      // Рядок 3: коротка підказка
+      dataSheet.mergeCells(`A3:${lastColLetter}3`);
+      const hintCell = dataSheet.getCell('A3');
+      hintCell.value = isFixedTarget
+        ? 'Привʼязка зафіксована для всього файлу — просто заповніть список користувачів нижче, починаючи з 5-го рядка (рядок заголовків не змінюйте).'
+        : `Оберіть ${targetAccusative} один раз у виділеній клітинці ${HEADER_PICKER_CELL} вище (випадаючий список), а список користувачів заповнюйте нижче, починаючи з 5-го рядка.`;
+      hintCell.font = { italic: true, color: { argb: 'FF495057' }, size: 10 };
+      hintCell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFF8F9FA' },
+      };
+      hintCell.alignment = {
+        vertical: 'middle',
+        horizontal: 'left',
+        wrapText: true,
+      };
+      dataSheet.getRow(3).height = 22;
+
+      const headerRow = dataSheet.getRow(headerRowIndex);
+      columns.forEach((col, idx) => {
+        headerRow.getCell(idx + 1).value = col.header;
+      });
+    } else {
+      dataSheet.columns = columns.map((col) => ({
+        header:
+          role === 'admin' && col.key === 'orgUnitRef' && catalog.isSuperAdmin
+            ? 'Підрозділ (або Головний адмін)'
+            : col.header,
+        key: col.key,
+        width: col.width,
+      }));
+    }
+
+    const headerRow = dataSheet.getRow(headerRowIndex);
     headerRow.height = 24;
     headerRow.eachCell((cell) => {
       cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
@@ -304,134 +550,190 @@ export class InvitationSpreadsheetService {
       }
     }
 
-    // Заповнюємо аркуш «Довідник» актуальними варіантами для поточного адміна
-    let refCount = 0;
-    if (role === 'student') {
-      refSheet.columns = [
-        { header: 'Значення для вибору (не змінювати)', key: 'opt', width: 54 },
-        { header: 'Група', key: 'name', width: 16 },
-        { header: 'Освітня програма', key: 'program', width: 38 },
-        { header: 'Рівень', key: 'degree', width: 18 },
-        { header: 'Спеціальність', key: 'spec', width: 34 },
-        { header: 'Кафедра', key: 'dept', width: 32 },
-      ];
-      for (const group of catalog.groups) {
-        refSheet.addRow({
-          opt: group.templateOption,
-          name: group.name,
-          program: group.educationalProgramName,
-          degree: DEGREE_LEVEL_LABELS_UA[group.degreeLevel],
-          spec: `${group.specialtyCode} ${group.specialtyName}`,
-          dept: group.departmentName,
-        });
-      }
-      refCount = catalog.groups.length;
-    } else if (role === 'supervisor') {
-      refSheet.columns = [
-        { header: 'Значення для вибору (не змінювати)', key: 'opt', width: 54 },
-        { header: 'Кафедра', key: 'name', width: 42 },
-        { header: 'Скорочення', key: 'shortName', width: 16 },
-        { header: 'Шлях у структурі', key: 'path', width: 48 },
-      ];
-      for (const dept of catalog.departments) {
-        refSheet.addRow({
-          opt: dept.templateOption,
-          name: dept.name,
-          shortName: dept.shortName ?? '',
-          path: dept.orgPath,
-        });
-      }
-      refCount = catalog.departments.length;
-    } else {
-      refSheet.columns = [
-        { header: 'Значення для вибору (не змінювати)', key: 'opt', width: 54 },
-        { header: 'Підрозділ', key: 'name', width: 42 },
-        { header: 'Тип', key: 'type', width: 16 },
-        { header: 'Шлях у структурі', key: 'path', width: 48 },
-      ];
-      if (catalog.isSuperAdmin) {
-        refSheet.addRow({
-          opt: SUPERADMIN_OPTION_LABEL,
-          name: 'Увесь університет (суперадмін)',
-          type: 'Головний адмін',
-          path: 'Увесь університет',
-        });
-        refCount += 1;
-      }
-      for (const unit of catalog.orgUnits) {
-        refSheet.addRow({
-          opt: unit.templateOption,
-          name: unit.name,
-          type: ORG_UNIT_TYPE_LABELS_UA[unit.unitType],
-          path: unit.orgPath,
-        });
-      }
-      refCount += catalog.orgUnits.length;
-    }
-
-    const refHeaderRow = refSheet.getRow(1);
-    refHeaderRow.height = 22;
-    refHeaderRow.eachCell((cell) => {
-      cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-      cell.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: 'FF495057' },
-      };
-      cell.alignment = { vertical: 'middle', horizontal: 'left' };
-    });
-
-    // Навішуємо Excel Data Validation (випадаючий список) на колонку групи/кафедри/підрозділу
-    if (refCount > 0) {
-      const refColIndex =
-        columns.findIndex(
-          (col) => col.key === 'groupRef' || col.key === 'orgUnitRef',
-        ) + 1;
-      const colLetter = String.fromCharCode(64 + refColIndex);
-      const listFormula = `'Довідник'!$A$2:$A$${refCount + 1}`;
-      const promptTitle =
-        role === 'student'
-          ? 'Вибір групи'
-          : role === 'supervisor'
-            ? 'Вибір кафедри'
-            : 'Вибір підрозділу';
-
-      const validationRange = `${colLetter}2:${colLetter}${MAX_BULK_INVITATION_ROWS + 1}`;
-      (
-        dataSheet as unknown as {
-          dataValidations: {
-            add: (address: string, validation: ExcelJS.DataValidation) => void;
-          };
-        }
-      ).dataValidations.add(validationRange, {
-        type: 'list',
-        allowBlank: true,
-        formulae: [listFormula],
-        showInputMessage: true,
-        promptTitle,
-        prompt: 'Оберіть значення зі списку або вкажіть точну назву / ID.',
-        showErrorMessage: false,
+    // Якщо привʼязка НЕ зафіксована — додаємо аркуш «Довідник» та Excel Data Validation
+    if (!isFixedTarget) {
+      const refSheet = workbook.addWorksheet('Довідник', {
+        views: [{ state: 'frozen', ySplit: 1 }],
       });
+
+      let refCount = 0;
+      if (role === 'student') {
+        refSheet.columns = [
+          { header: 'Значення для вибору (не змінювати)', key: 'opt', width: 54 },
+          { header: 'Група', key: 'name', width: 16 },
+          { header: 'Освітня програма', key: 'program', width: 38 },
+          { header: 'Рівень', key: 'degree', width: 18 },
+          { header: 'Спеціальність', key: 'spec', width: 34 },
+          { header: 'Кафедра', key: 'dept', width: 32 },
+        ];
+        for (const group of catalog.groups) {
+          refSheet.addRow({
+            opt: group.templateOption,
+            name: group.name,
+            program: group.educationalProgramName,
+            degree: DEGREE_LEVEL_LABELS_UA[group.degreeLevel],
+            spec: `${group.specialtyCode} ${group.specialtyName}`,
+            dept: group.departmentName,
+          });
+        }
+        refCount = catalog.groups.length;
+      } else if (role === 'supervisor') {
+        refSheet.columns = [
+          { header: 'Значення для вибору (не змінювати)', key: 'opt', width: 54 },
+          { header: 'Кафедра', key: 'name', width: 42 },
+          { header: 'Скорочення', key: 'shortName', width: 16 },
+          { header: 'Шлях у структурі', key: 'path', width: 48 },
+        ];
+        for (const dept of catalog.departments) {
+          refSheet.addRow({
+            opt: dept.templateOption,
+            name: dept.name,
+            shortName: dept.shortName ?? '',
+            path: dept.orgPath,
+          });
+        }
+        refCount = catalog.departments.length;
+      } else {
+        refSheet.columns = [
+          { header: 'Значення для вибору (не змінювати)', key: 'opt', width: 54 },
+          { header: 'Підрозділ', key: 'name', width: 42 },
+          { header: 'Тип', key: 'type', width: 16 },
+          { header: 'Шлях у структурі', key: 'path', width: 48 },
+        ];
+        if (catalog.isSuperAdmin) {
+          refSheet.addRow({
+            opt: SUPERADMIN_OPTION_LABEL,
+            name: 'Увесь університет (суперадмін)',
+            type: 'Головний адмін',
+            path: 'Увесь університет',
+          });
+          refCount += 1;
+        }
+        for (const unit of catalog.orgUnits) {
+          refSheet.addRow({
+            opt: unit.templateOption,
+            name: unit.name,
+            type: ORG_UNIT_TYPE_LABELS_UA[unit.unitType],
+            path: unit.orgPath,
+          });
+        }
+        refCount += catalog.orgUnits.length;
+      }
+
+      const refHeaderRow = refSheet.getRow(1);
+      refHeaderRow.height = 22;
+      refHeaderRow.eachCell((cell) => {
+        cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FF495057' },
+        };
+        cell.alignment = { vertical: 'middle', horizontal: 'left' };
+      });
+
+      if (refCount > 0) {
+        const listFormula = `'Довідник'!$A$2:$A$${refCount + 1}`;
+        const promptTitle =
+          role === 'student'
+            ? 'Вибір групи'
+            : role === 'supervisor'
+              ? 'Вибір кафедри'
+              : 'Вибір підрозділу';
+
+        const validations = (
+          dataSheet as unknown as {
+            dataValidations: {
+              add: (address: string, validation: ExcelJS.DataValidation) => void;
+            };
+          }
+        ).dataValidations;
+
+        if (isHeaderPicker) {
+          validations.add(HEADER_PICKER_CELL, {
+            type: 'list',
+            allowBlank: true,
+            formulae: [listFormula],
+            showInputMessage: true,
+            promptTitle,
+            prompt:
+              'Оберіть значення один раз зі списку — воно автоматично застосується до всіх рядків нижче.',
+            showErrorMessage: false,
+          });
+        } else {
+          const refColIndex =
+            columns.findIndex(
+              (col) => col.key === 'groupRef' || col.key === 'orgUnitRef',
+            ) + 1;
+          const colLetter = columnNumberToLetter(refColIndex);
+          const validationRange = `${colLetter}2:${colLetter}${MAX_BULK_INVITATION_ROWS + 1}`;
+          validations.add(validationRange, {
+            type: 'list',
+            allowBlank: true,
+            formulae: [listFormula],
+            showInputMessage: true,
+            promptTitle,
+            prompt:
+              'Оберіть значення зі списку або вкажіть точну назву / ID.',
+            showErrorMessage: false,
+          });
+        }
+      }
     }
 
     // Аркуш «Інструкція»
+    const helpSheet = workbook.addWorksheet('Інструкція');
     helpSheet.columns = [{ width: 92 }];
-    const instructions = [
+
+    const instructions: string[] = [
       `Шаблон для масового запрошення: ${USER_ROLE_LABELS_UA[role]}`,
       '',
-      '1. Заповнюйте дані на аркуші «Дані», починаючи з 2-го рядка (1-й рядок із заголовками не видаляйте).',
-      '2. Колонки, позначені зірочкою (*), є обовʼязковими для заповнення.',
-      role === 'student'
-        ? '3. У колонці «Група *» оберіть потрібну академічну групу з випадаючого списку (актуальні групи вашого підрозділу зібрано на аркуші «Довідник»).'
-        : role === 'supervisor'
-          ? '3. У колонці «Кафедра *» оберіть активну кафедру з випадаючого списку (список формується згідно з вашими правами на аркуші «Довідник»).'
-          : catalog.isSuperAdmin
-            ? `3. У колонці «Підрозділ» оберіть підрозділ або значення «${SUPERADMIN_OPTION_LABEL}» (або залиште порожнім для головного адміністратора).`
-            : '3. У колонці «Підрозділ *» оберіть свій або підпорядкований підрозділ із випадаючого списку.',
+    ];
+
+    if (isFixedTarget && fixedLabel) {
+      instructions.push(
+        `${targetLabelNoun} для цього шаблону зафіксовано: ${fixedLabel}.`,
+        '1. Заповнюйте дані на аркуші «Дані», починаючи з 5-го рядка (рядки 1–4 із заголовками не видаляйте).',
+        '2. Колонки, позначені зірочкою (*), є обовʼязковими для заповнення.',
+        '3. Окрему колонку групи/підрозділу заповнювати не потрібно — система автоматично підставить зафіксовану привʼязку під час завантаження файлу.',
+      );
+    } else if (isHeaderPicker) {
+      if (context?.scopeUnitLabel) {
+        instructions.push(
+          `Область шаблону: ${context.scopeUnitLabel} (варіанти на аркуші «Довідник» обмежено цим підрозділом).`,
+          '',
+        );
+      }
+      instructions.push(
+        `1. Оберіть ${targetAccusative} ОДИН РАЗ у виділеній клітинці ${HEADER_PICKER_CELL} у верхній частині аркуша «Дані» (з випадаючого списку).`,
+        '2. Заповніть список користувачів нижче, починаючи з 5-го рядка (рядки 1–4 із заголовками не видаляйте).',
+        '3. Колонки, позначені зірочкою (*), є обовʼязковими для заповнення. Обрана в шапці привʼязка автоматично застосується до всіх рядків файлу.',
+      );
+    } else {
+      if (context?.scopeUnitLabel) {
+        instructions.push(
+          `Область шаблону: ${context.scopeUnitLabel} (варіанти на аркуші «Довідник» обмежено цим підрозділом).`,
+          '',
+        );
+      }
+      instructions.push(
+        '1. Заповнюйте дані на аркуші «Дані», починаючи з 2-го рядка (1-й рядок із заголовками не видаляйте).',
+        '2. Колонки, позначені зірочкою (*), є обовʼязковими для заповнення.',
+        role === 'student'
+          ? '3. У колонці «Група *» оберіть потрібну академічну групу з випадаючого списку (актуальні групи зібрано на аркуші «Довідник»).'
+          : role === 'supervisor'
+            ? '3. У колонці «Кафедра *» оберіть активну кафедру з випадаючого списку (список зібрано на аркуші «Довідник»).'
+            : catalog.isSuperAdmin
+              ? `3. У колонці «Підрозділ» оберіть підрозділ або значення «${SUPERADMIN_OPTION_LABEL}» (або залиште порожнім для головного адміністратора).`
+              : '3. У колонці «Підрозділ *» оберіть свій або підпорядкований підрозділ із випадаючого списку.',
+      );
+    }
+
+    instructions.push(
       `4. За одне завантаження підтримується до ${MAX_BULK_INVITATION_ROWS} рядків.`,
       '5. Підтримуються формати .xlsx та .csv (UTF-8, роздільник «,» або «;»).',
       '6. Після завантаження файлу система перевірить кожен рядок до відправки листів — помилки можна виправити прямо в інтерфейсі.',
-    ];
+    );
 
     instructions.forEach((line, index) => {
       const row = helpSheet.addRow([line]);
@@ -443,24 +745,53 @@ export class InvitationSpreadsheetService {
       row.alignment = { wrapText: true };
     });
 
+    // Прихований службовий аркуш із метаданими для автоматичного розпізнавання контексту
+    const metaSheet = workbook.addWorksheet(META_SHEET_NAME, {
+      state: 'hidden',
+    });
+    metaSheet.addRow(['version', '1']);
+    metaSheet.addRow(['role', role]);
+    metaSheet.addRow([
+      'layout',
+      isFixedTarget ? 'fixed' : isHeaderPicker ? 'header-picker' : 'column',
+    ]);
+    if (isHeaderPicker) {
+      metaSheet.addRow(['pickerCell', HEADER_PICKER_CELL]);
+    }
+    if (fixedGroup) {
+      metaSheet.addRow(['fixedGroupId', String(fixedGroup.id)]);
+    }
+    if (fixedOrgUnit) {
+      metaSheet.addRow(['fixedOrgUnitId', String(fixedOrgUnit.id)]);
+    }
+    if (fixedLabel) {
+      metaSheet.addRow(['fixedLabel', fixedLabel]);
+    }
+
     const arrayBuffer = await workbook.xlsx.writeBuffer();
     return Buffer.from(arrayBuffer);
   }
 
   /**
-   * Парсить завантажений .xlsx або .csv файл у масив рядків-кандидатів із номерами рядків.
+   * Парсить завантажений .xlsx або .csv файл у масив рядків-кандидатів із номерами рядків
+   * та зчитує метадані спеціалізованого шаблону (включно з обраним значенням у шапці B2).
    */
   async parseUploadedFile(
     buffer: Buffer,
     originalName: string,
     role: UserRole,
-  ): Promise<BulkInvitationRowInput[]> {
+  ): Promise<ParsedSpreadsheetResult> {
     const ext = originalName.toLowerCase().trim().split('.').pop() ?? '';
 
     let rawRows: Array<{ rowNumber: number; values: string[] }>;
+    let metadata: ParsedTemplateMetadata | null = null;
+    let pickerValue: string | undefined;
 
     if (ext === 'xlsx') {
-      rawRows = await this.readXlsxRows(buffer);
+      const parsedXlsx = await this.readXlsxRowsAndMeta(buffer);
+      rawRows = parsedXlsx.rows;
+      metadata = parsedXlsx.metadata;
+      pickerValue = parsedXlsx.pickerValue;
     } else if (ext === 'csv') {
       rawRows = this.readCsvRows(buffer);
     } else {
@@ -469,23 +800,38 @@ export class InvitationSpreadsheetService {
       );
     }
 
+    if (metadata?.role && metadata.role !== role) {
+      throw new BadRequestException(
+        `Цей шаблон створено для ролі «${USER_ROLE_LABELS_UA[metadata.role]}», а обрано роль «${USER_ROLE_LABELS_UA[role]}». Перемкніть роль або завантажте відповідний файл.`,
+      );
+    }
+
     if (rawRows.length === 0) {
       throw new BadRequestException('Файл порожній');
     }
 
-    const headerRow = rawRows[0];
-    const columnMap = new Map<number, CanonicalField>();
+    // Автоматично знаходимо рядок заголовків серед перших рядків (підтримує і шапку з вибором, і таблиці з 1-го рядка)
+    let headerIdx = -1;
+    let columnMap = new Map<number, CanonicalField>();
+    const scanLimit = Math.min(rawRows.length, HEADER_SCAN_LIMIT);
 
-    headerRow.values.forEach((cell, idx) => {
-      const normalized = normalizeHeader(cell);
-      const mapped = HEADER_ALIASES[normalized];
-      if (mapped && !Array.from(columnMap.values()).includes(mapped)) {
-        columnMap.set(idx, mapped);
+    for (let i = 0; i < scanLimit; i += 1) {
+      const candidateMap = mapRowHeaders(rawRows[i].values);
+      const hasEmail = Array.from(candidateMap.values()).includes('email');
+      if (!hasEmail) continue;
+
+      if (candidateMap.size >= 2) {
+        headerIdx = i;
+        columnMap = candidateMap;
+        break;
       }
-    });
+      if (headerIdx === -1) {
+        headerIdx = i;
+        columnMap = candidateMap;
+      }
+    }
 
-    const mappedFields = new Set(columnMap.values());
-    if (!mappedFields.has('email')) {
+    if (headerIdx === -1) {
       const expectedHeaders = ROLE_COLUMNS[role]
         .map((c) => c.header.replace(' *', ''))
         .join(', ');
@@ -494,9 +840,31 @@ export class InvitationSpreadsheetService {
       );
     }
 
+    // Привʼязка з клітинки в шапці (B2 за метаданими або запасний пошук у рядках до заголовка)
+    const hasFixedMeta =
+      metadata?.fixedGroupId !== undefined ||
+      metadata?.fixedOrgUnitId !== undefined;
+
+    if (!hasFixedMeta) {
+      const resolvedHeaderPick =
+        pickerValue?.trim() ||
+        (headerIdx > 0
+          ? extractHeaderPickerFallback(rawRows.slice(0, headerIdx), role)
+          : undefined);
+
+      if (resolvedHeaderPick) {
+        metadata = {
+          ...metadata,
+          ...(role === 'student'
+            ? { headerGroupRef: resolvedHeaderPick }
+            : { headerOrgUnitRef: resolvedHeaderPick }),
+        };
+      }
+    }
+
     const parsed: BulkInvitationRowInput[] = [];
 
-    for (const entry of rawRows.slice(1)) {
+    for (const entry of rawRows.slice(headerIdx + 1)) {
       const hasAnyValue = entry.values.some((v) => v.trim().length > 0);
       if (!hasAnyValue) {
         continue;
@@ -571,12 +939,14 @@ export class InvitationSpreadsheetService {
       );
     }
 
-    return parsed;
+    return { rows: parsed, metadata };
   }
 
-  private async readXlsxRows(
-    buffer: Buffer,
-  ): Promise<Array<{ rowNumber: number; values: string[] }>> {
+  private async readXlsxRowsAndMeta(buffer: Buffer): Promise<{
+    rows: Array<{ rowNumber: number; values: string[] }>;
+    metadata: ParsedTemplateMetadata | null;
+    pickerValue?: string;
+  }> {
     const workbook = new ExcelJS.Workbook();
     try {
       await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
@@ -589,7 +959,9 @@ export class InvitationSpreadsheetService {
     const sheet =
       workbook.worksheets.find(
         (ws) => ws.name.trim().toLowerCase() === 'дані',
-      ) ?? workbook.worksheets[0];
+      ) ??
+      workbook.worksheets.find((ws) => ws.name !== META_SHEET_NAME) ??
+      workbook.worksheets[0];
 
     if (!sheet) {
       throw new BadRequestException('Файл Excel не містить жодного аркуша');
@@ -606,7 +978,53 @@ export class InvitationSpreadsheetService {
       rows.push({ rowNumber, values });
     });
 
-    return rows;
+    const metaSheet = workbook.getWorksheet(META_SHEET_NAME);
+    let metadata: ParsedTemplateMetadata | null = null;
+    let pickerValue: string | undefined;
+
+    if (metaSheet) {
+      const parsedMeta: ParsedTemplateMetadata = {};
+      metaSheet.eachRow({ includeEmpty: false }, (row) => {
+        const key = cellValueToString(row.getCell(1).value);
+        const value = cellValueToString(row.getCell(2).value);
+        if (!key || !value) return;
+
+        if (key === 'role' && VALID_ROLES.has(value)) {
+          parsedMeta.role = value as UserRole;
+        } else if (key === 'layout' && VALID_META_LAYOUTS.has(value)) {
+          parsedMeta.layout = value as ParsedTemplateMetadata['layout'];
+        } else if (key === 'pickerCell' && CELL_REF_REGEX.test(value)) {
+          parsedMeta.pickerCell = value;
+        } else if (key === 'fixedGroupId') {
+          const num = Number(value);
+          if (Number.isInteger(num) && num > 0) {
+            parsedMeta.fixedGroupId = num;
+          }
+        } else if (key === 'fixedOrgUnitId') {
+          const num = Number(value);
+          if (Number.isInteger(num) && num > 0) {
+            parsedMeta.fixedOrgUnitId = num;
+          }
+        } else if (key === 'fixedLabel') {
+          parsedMeta.fixedLabel = value;
+        }
+      });
+
+      if (parsedMeta.pickerCell) {
+        const rawPicked = cellValueToString(
+          sheet.getCell(parsedMeta.pickerCell).value,
+        );
+        if (rawPicked) {
+          pickerValue = rawPicked;
+        }
+      }
+
+      if (Object.keys(parsedMeta).length > 0) {
+        metadata = parsedMeta;
+      }
+    }
+
+    return { rows, metadata, pickerValue };
   }
 
   private readCsvRows(

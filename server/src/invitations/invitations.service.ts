@@ -10,7 +10,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
 import * as crypto from 'node:crypto';
-import { and, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import ms from 'ms';
 
 import {
@@ -45,6 +45,10 @@ import { CreateInvitationDto } from './dto/create-invitation.dto.js';
 import { ListInvitationsQueryDto } from './dto/list-invitations-query.dto.js';
 import { InvitationSpreadsheetService } from './invitation-spreadsheet.service.js';
 import {
+  applyUploadContextDefaults,
+  resolveTemplateScope,
+} from './invitation-template-scope.util.js';
+import {
   DEGREE_LEVEL_LABELS_UA,
   SUPERADMIN_OPTION_LABEL,
   USER_ROLE_LABELS_UA,
@@ -59,7 +63,9 @@ import {
   type InvitationListItem,
   type InvitationListResponse,
   type InvitationListStats,
+  type TemplateGenerationOptions,
   type UploadedSpreadsheetFile,
+  type UploadPreviewDefaults,
   type VerifiedInvitationView,
 } from './invitations.types.js';
 
@@ -115,16 +121,13 @@ function mapPgError(err: unknown): never {
     if (pgErr.code === '23505') {
       if (
         pgErr.constraint === 'users_email_key' ||
-        pgErr.constraint === 'uq_user_invitations_active_email'
+        pgErr.constraint === 'uq_user_invitations_active_user'
       ) {
         throw new ConflictException(
           'Користувач або активне запрошення з такою електронною поштою вже існує',
         );
       }
-      if (
-        pgErr.constraint === 'students_student_number_key' ||
-        pgErr.constraint === 'uq_user_invitations_active_student_number'
-      ) {
+      if (pgErr.constraint === 'students_student_number_key') {
         throw new ConflictException(
           'Студент або активне запрошення з таким номером студентського квитка вже існує',
         );
@@ -385,35 +388,65 @@ export class InvitationsService {
   }
 
   /**
-   * Генерує .xlsx-шаблон для завантаження користувачів певної ролі.
+   * Генерує .xlsx-шаблон для завантаження користувачів певної ролі
+   * з урахуванням області прав та необовʼязкового звуження/фіксації підрозділу чи групи.
    */
   async generateTemplate(
     actorUserId: number,
     role: UserRole,
+    options?: TemplateGenerationOptions,
   ): Promise<{ buffer: Buffer; filename: string }> {
     const catalog = await this.getCatalog(actorUserId);
-    const buffer = await this.spreadsheet.generateTemplateBuffer(role, catalog);
-    const filename = `thesis-hub-template-${role}s.xlsx`;
+    const { scopedCatalog, scopeContext, filename } = resolveTemplateScope(
+      role,
+      catalog,
+      options,
+    );
+    const buffer = await this.spreadsheet.generateTemplateBuffer(
+      role,
+      scopedCatalog,
+      scopeContext,
+    );
     return { buffer, filename };
   }
 
   /**
-   * Парсить завантажений .xlsx/.csv файл та виконує dry-run валідацію кожного рядка.
+   * Парсить завантажений .xlsx/.csv файл, застосовує контекст шаблону або значення
+   * за замовчуванням і виконує dry-run валідацію кожного рядка.
    */
   async previewUploadedFile(
     actorUserId: number,
     role: UserRole,
     file: UploadedSpreadsheetFile | undefined,
+    defaults?: UploadPreviewDefaults,
   ): Promise<BulkPreviewResponse> {
     if (!file || !file.buffer || file.buffer.length === 0) {
       throw new BadRequestException('Файл не передано або він порожній');
     }
-    const parsedRows = await this.spreadsheet.parseUploadedFile(
+    const parsed = await this.spreadsheet.parseUploadedFile(
       file.buffer,
       file.originalname,
       role,
     );
-    return this.previewBulk(actorUserId, { role, rows: parsedRows });
+    const actor = await this.orgScope.getAdminActor(actorUserId);
+    const catalog = await this.loadCatalogForActor(actor);
+    const { rows, appliedContext } = applyUploadContextDefaults(
+      role,
+      catalog,
+      parsed,
+      defaults,
+    );
+    const evaluated = await this.validateRows(catalog, role, rows);
+    const validCount = evaluated.filter((r) => r.isValid).length;
+
+    return {
+      role,
+      totalCount: evaluated.length,
+      validCount,
+      invalidCount: evaluated.length - validCount,
+      rows: evaluated,
+      appliedContext,
+    };
   }
 
   /**
@@ -561,20 +594,11 @@ export class InvitationsService {
     const rows = await this.db
       .select({
         id: userInvitations.id,
+        userId: userInvitations.userId,
         email: userInvitations.email,
         role: userInvitations.role,
-        firstName: userInvitations.firstName,
-        lastName: userInvitations.lastName,
-        patronymic: userInvitations.patronymic,
-        studentNumber: userInvitations.studentNumber,
-        groupId: userInvitations.groupId,
-        orgUnitId: userInvitations.orgUnitId,
-        position: userInvitations.position,
-        academicDegree: userInvitations.academicDegree,
-        academicTitle: userInvitations.academicTitle,
         expiresAt: userInvitations.expiresAt,
         acceptedAt: userInvitations.acceptedAt,
-        acceptedUserId: userInvitations.acceptedUserId,
         revokedAt: userInvitations.revokedAt,
         invitedByUserId: userInvitations.invitedByUserId,
         emailStatus: userInvitations.emailStatus,
@@ -676,15 +700,34 @@ export class InvitationsService {
         'Це запрошення відкликано — створіть нове запрошення',
       );
     }
+    if (invitation.userId === null) {
+      throw new BadRequestException(
+        'Повʼязаний обліковий запис для цього запрошення вже видалено — створіть нове запрошення',
+      );
+    }
 
-    const existingUser = await this.db
-      .select({ id: users.id })
+    const [targetUser] = await this.db
+      .select({
+        id: users.id,
+        email: users.email,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        patronymic: users.patronymic,
+        isActive: users.isActive,
+        passwordHash: users.passwordHash,
+      })
       .from(users)
-      .where(sql`lower(${users.email}) = ${invitation.email.toLowerCase()}`)
+      .where(eq(users.id, invitation.userId))
       .limit(1);
-    if (existingUser.length > 0) {
+
+    if (!targetUser) {
+      throw new BadRequestException(
+        'Повʼязаний обліковий запис для цього запрошення вже видалено — створіть нове запрошення',
+      );
+    }
+    if (targetUser.isActive || targetUser.passwordHash !== null) {
       throw new ConflictException(
-        'Користувач із такою електронною поштою вже зареєстрований у системі',
+        'Користувач із такою електронною поштою вже активований у системі',
       );
     }
 
@@ -710,11 +753,11 @@ export class InvitationsService {
 
     await this.deliverSingleEmail({
       invitationId: invitation.id,
-      to: invitation.email,
+      to: targetUser.email,
       params: {
-        firstName: invitation.firstName,
-        lastName: invitation.lastName,
-        patronymic: invitation.patronymic,
+        firstName: targetUser.firstName,
+        lastName: targetUser.lastName,
+        patronymic: targetUser.patronymic,
         roleLabel: USER_ROLE_LABELS_UA[invitation.role],
         contextLabel,
         link: this.buildAcceptLink(token),
@@ -730,7 +773,8 @@ export class InvitationsService {
   }
 
   /**
-   * Відкликає невикористане запрошення.
+   * Відкликає невикористане запрошення та видаляє неактивовану чернетку користувача,
+   * звільняючи електронну пошту та номер студентського квитка для повторного використання.
    */
   async revoke(
     actorUserId: number,
@@ -751,10 +795,27 @@ export class InvitationsService {
       throw new BadRequestException('Це запрошення вже відкликано');
     }
 
-    await this.db
-      .update(userInvitations)
-      .set({ revokedAt: new Date().toISOString() })
-      .where(eq(userInvitations.id, invitation.id));
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(userInvitations)
+        .set({
+          revokedAt: new Date().toISOString(),
+          userId: null,
+        })
+        .where(eq(userInvitations.id, invitation.id));
+
+      if (invitation.userId !== null) {
+        await tx
+          .delete(users)
+          .where(
+            and(
+              eq(users.id, invitation.userId),
+              isNull(users.passwordHash),
+              eq(users.isActive, false),
+            ),
+          );
+      }
+    });
 
     const updated = await this.loadInvitationViewById(invitation.id);
     if (!updated) {
@@ -796,8 +857,8 @@ export class InvitationsService {
   }
 
   /**
-   * Публічне прийняття запрошення: створює користувача + рольовий профіль
-   * у транзакції та одразу видає пару токенів сесії для автоматичного входу.
+   * Публічне прийняття запрошення: встановлює пароль та активує попередньо створеного
+   * користувача в транзакції, після чого одразу видає пару токенів сесії для входу.
    */
   async acceptInvitation(
     dto: AcceptInvitationDto,
@@ -807,19 +868,20 @@ export class InvitationsService {
     const invitation = await this.validateTokenAndLoadInvitation(dto.token);
     const passwordHash = await argon2.hash(dto.password);
 
-    let createdUser: { id: number; email: string; role: UserRole };
+    let activatedUser: { id: number; email: string; role: UserRole };
 
     try {
-      createdUser = await this.db.transaction(async (tx) => {
+      activatedUser = await this.db.transaction(async (tx) => {
         // Атомарне блокування рядка запрошення від подвійного сабміту
         const lockedRes = await tx.execute<{
           id: string | number;
+          user_id: string | number | null;
           accepted_at: string | null;
           revoked_at: string | null;
           expires_at: string;
           token_hash: string;
         }>(sql`
-          SELECT id, accepted_at, revoked_at, expires_at, token_hash
+          SELECT id, user_id, accepted_at, revoked_at, expires_at, token_hash
           FROM user_invitations
           WHERE id = ${invitation.id}
           FOR UPDATE
@@ -849,108 +911,134 @@ export class InvitationsService {
             'Посилання-запрошення застаріло. Скористайтеся найновішим листом.',
           );
         }
-
-        // Перевірка актуальності привʼязаної групи / підрозділу
-        if (invitation.role === 'student' && invitation.groupId !== null) {
-          const [group] = await tx
-            .select({ id: groups.id, isActive: groups.isActive })
-            .from(groups)
-            .where(eq(groups.id, invitation.groupId))
-            .limit(1);
-          if (!group || !group.isActive) {
-            throw new BadRequestException(
-              'Академічна група із запрошення більше не активна. Зверніться до адміністратора.',
-            );
-          }
-        }
-        if (
-          (invitation.role === 'supervisor' || invitation.role === 'admin') &&
-          invitation.orgUnitId !== null
-        ) {
-          const [unit] = await tx
-            .select({
-              id: orgUnits.id,
-              isActive: orgUnits.isActive,
-              unitType: orgUnits.unitType,
-            })
-            .from(orgUnits)
-            .where(eq(orgUnits.id, invitation.orgUnitId))
-            .limit(1);
-          if (!unit || !unit.isActive) {
-            throw new BadRequestException(
-              'Структурний підрозділ із запрошення більше не активний. Зверніться до адміністратора.',
-            );
-          }
-          if (
-            invitation.role === 'supervisor' &&
-            unit.unitType !== 'department'
-          ) {
-            throw new BadRequestException(
-              'Науковий керівник має бути привʼязаний до кафедри. Зверніться до адміністратора.',
-            );
-          }
+        if (locked.user_id === null) {
+          throw new BadRequestException('Посилання-запрошення недійсне');
         }
 
-        // Перевірка унікальності email (case-insensitive)
-        const existingEmail = await tx
-          .select({ id: users.id })
-          .from(users)
-          .where(sql`lower(${users.email}) = ${invitation.email.toLowerCase()}`)
-          .limit(1);
-        if (existingEmail.length > 0) {
-          throw new ConflictException(
-            'Користувач із такою електронною поштою вже існує у системі',
+        const targetUserId = Number(locked.user_id);
+
+        // Атомарне блокування попередньо створеного облікового запису
+        const lockedUserRes = await tx.execute<{
+          id: string | number;
+          email: string;
+          role: UserRole;
+          is_active: boolean;
+          password_hash: string | null;
+        }>(sql`
+          SELECT id, email, role, is_active, password_hash
+          FROM users
+          WHERE id = ${targetUserId}
+          FOR UPDATE
+        `);
+
+        const lockedUser = lockedUserRes.rows[0];
+        if (!lockedUser) {
+          throw new BadRequestException(
+            'Обліковий запис для цього запрошення не знайдено',
+          );
+        }
+        if (lockedUser.is_active || lockedUser.password_hash !== null) {
+          throw new BadRequestException(
+            'Це запрошення вже використано. Увійдіть за своєю поштою та паролем.',
           );
         }
 
-        const [insertedUser] = await tx
-          .insert(users)
-          .values({
-            email: invitation.email.toLowerCase(),
+        // Перевірка актуальності привʼязаної групи / підрозділу
+        if (invitation.role === 'student') {
+          const [studentProfile] = await tx
+            .select({ groupId: students.groupId })
+            .from(students)
+            .where(eq(students.userId, targetUserId))
+            .limit(1);
+          if (studentProfile?.groupId !== null && studentProfile?.groupId !== undefined) {
+            const [group] = await tx
+              .select({ id: groups.id, isActive: groups.isActive })
+              .from(groups)
+              .where(eq(groups.id, studentProfile.groupId))
+              .limit(1);
+            if (!group || !group.isActive) {
+              throw new BadRequestException(
+                'Академічна група із запрошення більше не активна. Зверніться до адміністратора.',
+              );
+            }
+          }
+        } else if (invitation.role === 'supervisor') {
+          const [supervisorProfile] = await tx
+            .select({ orgUnitId: supervisors.orgUnitId })
+            .from(supervisors)
+            .where(eq(supervisors.userId, targetUserId))
+            .limit(1);
+          if (
+            supervisorProfile?.orgUnitId !== null &&
+            supervisorProfile?.orgUnitId !== undefined
+          ) {
+            const [unit] = await tx
+              .select({
+                id: orgUnits.id,
+                isActive: orgUnits.isActive,
+                unitType: orgUnits.unitType,
+              })
+              .from(orgUnits)
+              .where(eq(orgUnits.id, supervisorProfile.orgUnitId))
+              .limit(1);
+            if (!unit || !unit.isActive) {
+              throw new BadRequestException(
+                'Структурний підрозділ із запрошення більше не активний. Зверніться до адміністратора.',
+              );
+            }
+            if (unit.unitType !== 'department') {
+              throw new BadRequestException(
+                'Науковий керівник має бути привʼязаний до кафедри. Зверніться до адміністратора.',
+              );
+            }
+          }
+        } else {
+          const [adminProfile] = await tx
+            .select({ orgUnitId: admins.orgUnitId })
+            .from(admins)
+            .where(eq(admins.userId, targetUserId))
+            .limit(1);
+          if (
+            adminProfile?.orgUnitId !== null &&
+            adminProfile?.orgUnitId !== undefined
+          ) {
+            const [unit] = await tx
+              .select({
+                id: orgUnits.id,
+                isActive: orgUnits.isActive,
+              })
+              .from(orgUnits)
+              .where(eq(orgUnits.id, adminProfile.orgUnitId))
+              .limit(1);
+            if (!unit || !unit.isActive) {
+              throw new BadRequestException(
+                'Структурний підрозділ із запрошення більше не активний. Зверніться до адміністратора.',
+              );
+            }
+          }
+        }
+
+        const [updatedUser] = await tx
+          .update(users)
+          .set({
             passwordHash,
-            role: invitation.role,
-            firstName: invitation.firstName,
-            lastName: invitation.lastName,
-            patronymic: invitation.patronymic,
             isActive: true,
           })
+          .where(eq(users.id, targetUserId))
           .returning({
             id: users.id,
             email: users.email,
             role: users.role,
           });
 
-        if (invitation.role === 'student') {
-          await tx.insert(students).values({
-            userId: insertedUser.id,
-            studentNumber: invitation.studentNumber!,
-            groupId: invitation.groupId,
-          });
-        } else if (invitation.role === 'supervisor') {
-          await tx.insert(supervisors).values({
-            userId: insertedUser.id,
-            orgUnitId: invitation.orgUnitId,
-            position: invitation.position,
-            academicDegree: invitation.academicDegree,
-            academicTitle: invitation.academicTitle,
-          });
-        } else {
-          await tx.insert(admins).values({
-            userId: insertedUser.id,
-            orgUnitId: invitation.orgUnitId,
-            position: invitation.position,
-          });
-        }
-
         await tx
           .update(userInvitations)
           .set({
             acceptedAt: new Date().toISOString(),
-            acceptedUserId: insertedUser.id,
           })
           .where(eq(userInvitations.id, invitation.id));
 
-        return insertedUser;
+        return updatedUser;
       });
     } catch (err) {
       if (
@@ -963,9 +1051,9 @@ export class InvitationsService {
     }
 
     const jwtPayload: JwtPayload = {
-      sub: createdUser.id,
-      email: createdUser.email,
-      role: createdUser.role,
+      sub: activatedUser.id,
+      email: activatedUser.email,
+      role: activatedUser.role,
     };
 
     const tokens = await this.authService.issueSessionTokens(
@@ -1004,72 +1092,95 @@ export class InvitationsService {
     const studentNumberList = Array.from(normalizedStudentNumbers);
     const nowIso = new Date().toISOString();
 
-    const [
-      existingUserEmails,
-      existingPendingInvEmails,
-      existingStudentNumbers,
-      existingPendingStudentNumbers,
-    ] = await Promise.all([
+    const [existingUsers, existingStudents] = await Promise.all([
       emailList.length > 0
         ? this.db
-            .select({ email: users.email })
+            .select({
+              id: users.id,
+              email: users.email,
+              isActive: users.isActive,
+              passwordHash: users.passwordHash,
+            })
             .from(users)
             .where(inArray(sql`lower(${users.email})`, emailList))
         : Promise.resolve([]),
-      emailList.length > 0
-        ? this.db
-            .select({
-              email: userInvitations.email,
-              expiresAt: userInvitations.expiresAt,
-            })
-            .from(userInvitations)
-            .where(
-              and(
-                inArray(sql`lower(${userInvitations.email})`, emailList),
-                isNull(userInvitations.acceptedAt),
-                isNull(userInvitations.revokedAt),
-              ),
-            )
-        : Promise.resolve([]),
       studentNumberList.length > 0
         ? this.db
-            .select({ studentNumber: students.studentNumber })
+            .select({
+              userId: students.userId,
+              studentNumber: students.studentNumber,
+              isActive: users.isActive,
+              passwordHash: users.passwordHash,
+            })
             .from(students)
+            .innerJoin(users, eq(students.userId, users.id))
             .where(inArray(students.studentNumber, studentNumberList))
-        : Promise.resolve([]),
-      studentNumberList.length > 0
-        ? this.db
-            .select({
-              studentNumber: userInvitations.studentNumber,
-              expiresAt: userInvitations.expiresAt,
-            })
-            .from(userInvitations)
-            .where(
-              and(
-                inArray(userInvitations.studentNumber, studentNumberList),
-                isNull(userInvitations.acceptedAt),
-                isNull(userInvitations.revokedAt),
-              ),
-            )
         : Promise.resolve([]),
     ]);
 
-    const takenEmails = new Set(
-      existingUserEmails.map((u) => u.email.toLowerCase()),
+    const unactivatedUserIds = Array.from(
+      new Set([
+        ...existingUsers
+          .filter((u) => !u.isActive && u.passwordHash === null)
+          .map((u) => u.id),
+        ...existingStudents
+          .filter((s) => !s.isActive && s.passwordHash === null)
+          .map((s) => s.userId),
+      ]),
     );
-    const activeInvitedEmails = new Set(
-      existingPendingInvEmails
-        .filter((inv) => inv.expiresAt > nowIso)
-        .map((inv) => inv.email.toLowerCase()),
+
+    const openInvitations =
+      unactivatedUserIds.length > 0
+        ? await this.db
+            .select({
+              userId: userInvitations.userId,
+              expiresAt: userInvitations.expiresAt,
+            })
+            .from(userInvitations)
+            .where(
+              and(
+                inArray(userInvitations.userId, unactivatedUserIds),
+                isNull(userInvitations.acceptedAt),
+                isNull(userInvitations.revokedAt),
+              ),
+            )
+        : [];
+
+    const activeInvitedUserIds = new Set(
+      openInvitations
+        .filter((inv) => inv.userId !== null && inv.expiresAt > nowIso)
+        .map((inv) => inv.userId!),
     );
-    const takenStudentNumbers = new Set(
-      existingStudentNumbers.map((s) => s.studentNumber),
+    const expiredInvitedUserIds = new Set(
+      openInvitations
+        .filter((inv) => inv.userId !== null && inv.expiresAt <= nowIso)
+        .map((inv) => inv.userId!),
     );
-    const activeInvitedStudentNumbers = new Set(
-      existingPendingStudentNumbers
-        .filter((inv) => inv.expiresAt > nowIso && inv.studentNumber !== null)
-        .map((inv) => inv.studentNumber!),
-    );
+
+    const takenEmails = new Set<string>();
+    const activeInvitedEmails = new Set<string>();
+    for (const u of existingUsers) {
+      const lower = u.email.toLowerCase();
+      if (u.isActive || u.passwordHash !== null) {
+        takenEmails.add(lower);
+      } else if (activeInvitedUserIds.has(u.id)) {
+        activeInvitedEmails.add(lower);
+      } else if (!expiredInvitedUserIds.has(u.id)) {
+        takenEmails.add(lower);
+      }
+    }
+
+    const takenStudentNumbers = new Set<string>();
+    const activeInvitedStudentNumbers = new Set<string>();
+    for (const s of existingStudents) {
+      if (s.isActive || s.passwordHash !== null) {
+        takenStudentNumbers.add(s.studentNumber);
+      } else if (activeInvitedUserIds.has(s.userId)) {
+        activeInvitedStudentNumbers.add(s.studentNumber);
+      } else if (!expiredInvitedUserIds.has(s.userId)) {
+        takenStudentNumbers.add(s.studentNumber);
+      }
+    }
 
     // Підрахунок дублікатів усередині поточного пакету
     const emailCounts = new Map<string, number>();
@@ -1412,50 +1523,134 @@ export class InvitationsService {
 
     try {
       return await this.db.transaction(async (tx) => {
-        // Автоматично відкликаємо прострочені невикористані запрошення з тими ж email / student_number,
-        // щоб не блокувати повторне запрошення через частковий унікальний індекс
-        const staleConditions = [
-          inArray(sql`lower(${userInvitations.email})`, emailsToInsert),
-        ];
-        if (studentNumbersToInsert.length > 0) {
-          staleConditions.push(
-            inArray(userInvitations.studentNumber, studentNumbersToInsert),
-          );
+        // Автоматично відкликаємо прострочені невикористані запрошення та видаляємо
+        // їхні неактивовані чернетки користувачів, щоб звільнити email / student_number
+        const candidateUserIds = new Set<number>();
+
+        if (emailsToInsert.length > 0) {
+          const conflictingByEmail = await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(
+              and(
+                inArray(sql`lower(${users.email})`, emailsToInsert),
+                eq(users.isActive, false),
+                isNull(users.passwordHash),
+              ),
+            );
+          for (const u of conflictingByEmail) {
+            candidateUserIds.add(u.id);
+          }
         }
 
-        await tx
-          .update(userInvitations)
-          .set({ revokedAt: nowIso })
-          .where(
-            and(
-              isNull(userInvitations.acceptedAt),
-              isNull(userInvitations.revokedAt),
-              lte(userInvitations.expiresAt, nowIso),
-              or(...staleConditions),
-            ),
-          );
+        if (studentNumbersToInsert.length > 0) {
+          const conflictingBySn = await tx
+            .select({ userId: students.userId })
+            .from(students)
+            .innerJoin(users, eq(students.userId, users.id))
+            .where(
+              and(
+                inArray(students.studentNumber, studentNumbersToInsert),
+                eq(users.isActive, false),
+                isNull(users.passwordHash),
+              ),
+            );
+          for (const s of conflictingBySn) {
+            candidateUserIds.add(s.userId);
+          }
+        }
+
+        if (candidateUserIds.size > 0) {
+          const expiredInvitations = await tx
+            .select({
+              id: userInvitations.id,
+              userId: userInvitations.userId,
+            })
+            .from(userInvitations)
+            .where(
+              and(
+                inArray(userInvitations.userId, Array.from(candidateUserIds)),
+                isNull(userInvitations.acceptedAt),
+                isNull(userInvitations.revokedAt),
+                lte(userInvitations.expiresAt, nowIso),
+              ),
+            );
+
+          if (expiredInvitations.length > 0) {
+            const expiredInvIds = expiredInvitations.map((inv) => inv.id);
+            const staleUserIds = Array.from(
+              new Set(
+                expiredInvitations
+                  .map((inv) => inv.userId)
+                  .filter((id): id is number => id !== null),
+              ),
+            );
+
+            await tx
+              .update(userInvitations)
+              .set({ revokedAt: nowIso, userId: null })
+              .where(inArray(userInvitations.id, expiredInvIds));
+
+            if (staleUserIds.length > 0) {
+              await tx
+                .delete(users)
+                .where(
+                  and(
+                    inArray(users.id, staleUserIds),
+                    isNull(users.passwordHash),
+                    eq(users.isActive, false),
+                  ),
+                );
+            }
+          }
+        }
 
         const createdIds: number[] = [];
         const emailTasks: PendingEmailTask[] = [];
 
         for (const row of validRows) {
-          const placeholderHash = `pending:${crypto.randomUUID()}`;
-          const [inserted] = await tx
-            .insert(userInvitations)
+          const [insertedUser] = await tx
+            .insert(users)
             .values({
               email: row.email,
+              passwordHash: null,
               role,
               firstName: row.firstName,
               lastName: row.lastName,
               patronymic: row.patronymic,
-              studentNumber: role === 'student' ? row.studentNumber : null,
-              groupId: role === 'student' ? row.groupId : null,
-              orgUnitId: role === 'student' ? null : row.orgUnitId,
-              position:
-                role === 'supervisor' || role === 'admin' ? row.position : null,
-              academicDegree:
-                role === 'supervisor' ? row.academicDegree : null,
-              academicTitle: role === 'supervisor' ? row.academicTitle : null,
+              isActive: false,
+            })
+            .returning({ id: users.id });
+
+          if (role === 'student') {
+            await tx.insert(students).values({
+              userId: insertedUser.id,
+              studentNumber: row.studentNumber!,
+              groupId: row.groupId,
+            });
+          } else if (role === 'supervisor') {
+            await tx.insert(supervisors).values({
+              userId: insertedUser.id,
+              orgUnitId: row.orgUnitId,
+              position: row.position,
+              academicDegree: row.academicDegree,
+              academicTitle: row.academicTitle,
+            });
+          } else {
+            await tx.insert(admins).values({
+              userId: insertedUser.id,
+              orgUnitId: row.orgUnitId,
+              position: row.position,
+            });
+          }
+
+          const placeholderHash = `pending:${crypto.randomUUID()}`;
+          const [inserted] = await tx
+            .insert(userInvitations)
+            .values({
+              userId: insertedUser.id,
+              email: row.email,
+              role,
               tokenHash: placeholderHash,
               expiresAt,
               invitedByUserId,
@@ -1614,6 +1809,9 @@ export class InvitationsService {
         'Термін дії запрошення минув. Зверніться до адміністратора для повторного надсилання.',
       );
     }
+    if (invitation.userId === null) {
+      throw new BadRequestException('Посилання-запрошення недійсне');
+    }
 
     return invitation;
   }
@@ -1640,19 +1838,40 @@ export class InvitationsService {
       return invitation;
     }
 
-    let targetUnitId: number | null = invitation.orgUnitId;
+    if (invitation.userId === null) {
+      throw new ForbiddenException(
+        'Недостатньо прав для керування цим запрошенням',
+      );
+    }
 
-    if (invitation.role === 'student' && invitation.groupId !== null) {
-      const [groupRow] = await this.db
+    let targetUnitId: number | null = null;
+
+    if (invitation.role === 'student') {
+      const [studentRow] = await this.db
         .select({ orgUnitId: educationalPrograms.orgUnitId })
-        .from(groups)
+        .from(students)
+        .innerJoin(groups, eq(students.groupId, groups.id))
         .innerJoin(
           educationalPrograms,
           eq(groups.educationalProgramId, educationalPrograms.id),
         )
-        .where(eq(groups.id, invitation.groupId))
+        .where(eq(students.userId, invitation.userId))
         .limit(1);
-      targetUnitId = groupRow?.orgUnitId ?? null;
+      targetUnitId = studentRow?.orgUnitId ?? null;
+    } else if (invitation.role === 'supervisor') {
+      const [supervisorRow] = await this.db
+        .select({ orgUnitId: supervisors.orgUnitId })
+        .from(supervisors)
+        .where(eq(supervisors.userId, invitation.userId))
+        .limit(1);
+      targetUnitId = supervisorRow?.orgUnitId ?? null;
+    } else {
+      const [adminRow] = await this.db
+        .select({ orgUnitId: admins.orgUnitId })
+        .from(admins)
+        .where(eq(admins.userId, invitation.userId))
+        .limit(1);
+      targetUnitId = adminRow?.orgUnitId ?? null;
     }
 
     if (targetUnitId === null) {
@@ -1685,20 +1904,11 @@ export class InvitationsService {
     const rows = await this.db
       .select({
         id: userInvitations.id,
+        userId: userInvitations.userId,
         email: userInvitations.email,
         role: userInvitations.role,
-        firstName: userInvitations.firstName,
-        lastName: userInvitations.lastName,
-        patronymic: userInvitations.patronymic,
-        studentNumber: userInvitations.studentNumber,
-        groupId: userInvitations.groupId,
-        orgUnitId: userInvitations.orgUnitId,
-        position: userInvitations.position,
-        academicDegree: userInvitations.academicDegree,
-        academicTitle: userInvitations.academicTitle,
         expiresAt: userInvitations.expiresAt,
         acceptedAt: userInvitations.acceptedAt,
-        acceptedUserId: userInvitations.acceptedUserId,
         revokedAt: userInvitations.revokedAt,
         invitedByUserId: userInvitations.invitedByUserId,
         emailStatus: userInvitations.emailStatus,
@@ -1720,20 +1930,11 @@ export class InvitationsService {
   private async hydrateInvitationViews(
     rows: Array<{
       id: number;
+      userId: number | null;
       email: string;
       role: UserRole;
-      firstName: string;
-      lastName: string;
-      patronymic: string | null;
-      studentNumber: string | null;
-      groupId: number | null;
-      orgUnitId: number | null;
-      position: string | null;
-      academicDegree: string | null;
-      academicTitle: string | null;
       expiresAt: string;
       acceptedAt: string | null;
-      acceptedUserId: number | null;
       revokedAt: string | null;
       invitedByUserId: number | null;
       emailStatus: 'pending' | 'sent' | 'failed';
@@ -1752,14 +1953,30 @@ export class InvitationsService {
   > {
     if (rows.length === 0) return [];
 
-    const groupIds = Array.from(
+    const targetUserIds = Array.from(
       new Set(
-        rows.map((r) => r.groupId).filter((id): id is number => id !== null),
+        rows.map((r) => r.userId).filter((id): id is number => id !== null),
       ),
     );
-    const orgUnitIds = Array.from(
+    const studentUserIds = Array.from(
       new Set(
-        rows.map((r) => r.orgUnitId).filter((id): id is number => id !== null),
+        rows
+          .filter((r) => r.role === 'student' && r.userId !== null)
+          .map((r) => r.userId!),
+      ),
+    );
+    const supervisorUserIds = Array.from(
+      new Set(
+        rows
+          .filter((r) => r.role === 'supervisor' && r.userId !== null)
+          .map((r) => r.userId!),
+      ),
+    );
+    const adminUserIds = Array.from(
+      new Set(
+        rows
+          .filter((r) => r.role === 'admin' && r.userId !== null)
+          .map((r) => r.userId!),
       ),
     );
     const inviterIds = Array.from(
@@ -1770,7 +1987,87 @@ export class InvitationsService {
       ),
     );
 
-    const [groupRows, unitRows, inviterRows] = await Promise.all([
+    const [
+      targetUserRows,
+      studentRows,
+      supervisorRows,
+      adminRows,
+      inviterRows,
+    ] = await Promise.all([
+      targetUserIds.length > 0
+        ? this.db
+            .select({
+              id: users.id,
+              email: users.email,
+              firstName: users.firstName,
+              lastName: users.lastName,
+              patronymic: users.patronymic,
+            })
+            .from(users)
+            .where(inArray(users.id, targetUserIds))
+        : Promise.resolve([]),
+      studentUserIds.length > 0
+        ? this.db
+            .select({
+              userId: students.userId,
+              studentNumber: students.studentNumber,
+              groupId: students.groupId,
+            })
+            .from(students)
+            .where(inArray(students.userId, studentUserIds))
+        : Promise.resolve([]),
+      supervisorUserIds.length > 0
+        ? this.db
+            .select({
+              userId: supervisors.userId,
+              orgUnitId: supervisors.orgUnitId,
+              position: supervisors.position,
+              academicDegree: supervisors.academicDegree,
+              academicTitle: supervisors.academicTitle,
+            })
+            .from(supervisors)
+            .where(inArray(supervisors.userId, supervisorUserIds))
+        : Promise.resolve([]),
+      adminUserIds.length > 0
+        ? this.db
+            .select({
+              userId: admins.userId,
+              orgUnitId: admins.orgUnitId,
+              position: admins.position,
+            })
+            .from(admins)
+            .where(inArray(admins.userId, adminUserIds))
+        : Promise.resolve([]),
+      inviterIds.length > 0
+        ? this.db
+            .select({
+              id: users.id,
+              firstName: users.firstName,
+              lastName: users.lastName,
+              patronymic: users.patronymic,
+            })
+            .from(users)
+            .where(inArray(users.id, inviterIds))
+        : Promise.resolve([]),
+    ]);
+
+    const groupIds = Array.from(
+      new Set(
+        studentRows
+          .map((s) => s.groupId)
+          .filter((id): id is number => id !== null),
+      ),
+    );
+    const orgUnitIds = Array.from(
+      new Set(
+        [
+          ...supervisorRows.map((s) => s.orgUnitId),
+          ...adminRows.map((a) => a.orgUnitId),
+        ].filter((id): id is number => id !== null),
+      ),
+    );
+
+    const [groupRows, unitRows] = await Promise.all([
       groupIds.length > 0
         ? this.db
             .select({
@@ -1797,60 +2094,88 @@ export class InvitationsService {
             .from(orgUnits)
             .where(inArray(orgUnits.id, orgUnitIds))
         : Promise.resolve([]),
-      inviterIds.length > 0
-        ? this.db
-            .select({
-              id: users.id,
-              firstName: users.firstName,
-              lastName: users.lastName,
-              patronymic: users.patronymic,
-            })
-            .from(users)
-            .where(inArray(users.id, inviterIds))
-        : Promise.resolve([]),
     ]);
 
+    const targetUserMap = new Map(targetUserRows.map((u) => [u.id, u]));
+    const studentMap = new Map(studentRows.map((s) => [s.userId, s]));
+    const supervisorMap = new Map(supervisorRows.map((s) => [s.userId, s]));
+    const adminMap = new Map(adminRows.map((a) => [a.userId, a]));
     const groupMap = new Map(groupRows.map((g) => [g.id, g]));
     const unitMap = new Map(unitRows.map((u) => [u.id, u]));
     const inviterMap = new Map(inviterRows.map((u) => [u.id, u]));
 
     return rows.map((row) => {
-      const group = row.groupId !== null ? groupMap.get(row.groupId) : undefined;
-      const unit = row.orgUnitId !== null ? unitMap.get(row.orgUnitId) : undefined;
+      const targetUser =
+        row.userId !== null ? targetUserMap.get(row.userId) : undefined;
+      const student =
+        row.userId !== null && row.role === 'student'
+          ? studentMap.get(row.userId)
+          : undefined;
+      const supervisor =
+        row.userId !== null && row.role === 'supervisor'
+          ? supervisorMap.get(row.userId)
+          : undefined;
+      const admin =
+        row.userId !== null && row.role === 'admin'
+          ? adminMap.get(row.userId)
+          : undefined;
+
+      const groupId = student?.groupId ?? null;
+      const orgUnitId =
+        row.role === 'supervisor'
+          ? (supervisor?.orgUnitId ?? null)
+          : row.role === 'admin'
+            ? (admin?.orgUnitId ?? null)
+            : null;
+      const position =
+        row.role === 'supervisor'
+          ? (supervisor?.position ?? null)
+          : row.role === 'admin'
+            ? (admin?.position ?? null)
+            : null;
+      const academicDegree =
+        row.role === 'supervisor' ? (supervisor?.academicDegree ?? null) : null;
+      const academicTitle =
+        row.role === 'supervisor' ? (supervisor?.academicTitle ?? null) : null;
+      const studentNumber =
+        row.role === 'student' ? (student?.studentNumber ?? null) : null;
+
+      const group = groupId !== null ? groupMap.get(groupId) : undefined;
+      const unit = orgUnitId !== null ? unitMap.get(orgUnitId) : undefined;
       const inviter =
         row.invitedByUserId !== null
           ? inviterMap.get(row.invitedByUserId)
           : undefined;
 
       return {
-        orgUnitId: row.orgUnitId,
+        orgUnitId,
         groupDepartmentId: group?.departmentId ?? null,
         invitedByUserId: row.invitedByUserId,
         view: {
           id: row.id,
-          email: row.email,
+          email: targetUser?.email ?? row.email,
           role: row.role,
-          firstName: row.firstName,
-          lastName: row.lastName,
-          patronymic: row.patronymic,
-          studentNumber: row.studentNumber,
-          groupId: row.groupId,
+          firstName: targetUser?.firstName ?? '',
+          lastName: targetUser?.lastName ?? '',
+          patronymic: targetUser?.patronymic ?? null,
+          studentNumber,
+          groupId,
           groupName: group?.name ?? null,
           educationalProgramName: group?.programName ?? null,
-          orgUnitId: row.orgUnitId,
+          orgUnitId,
           orgUnitName: unit?.name ?? null,
           orgUnitShortName: unit?.shortName ?? null,
           orgUnitType: unit?.unitType ?? null,
-          position: row.position,
-          academicDegree: row.academicDegree,
-          academicTitle: row.academicTitle,
+          position,
+          academicDegree,
+          academicTitle,
           status: this.computeStatus(row),
           emailStatus: row.emailStatus,
           emailError: row.emailError,
           emailSentAt: row.emailSentAt,
           expiresAt: row.expiresAt,
           acceptedAt: row.acceptedAt,
-          acceptedUserId: row.acceptedUserId,
+          acceptedUserId: row.acceptedAt !== null ? row.userId : null,
           revokedAt: row.revokedAt,
           invitedByUserId: row.invitedByUserId,
           invitedByName: inviter
