@@ -363,7 +363,7 @@ export default function ReviewCriteriaPage() {
             )}
 
             <Card className="border-0 shadow-sm">
-                <Card.Header className="bg-white py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <Card.Header className="bg-white py-3 px-3 px-md-4 d-flex flex-wrap align-items-center justify-content-between gap-2">
                     <span className="fw-semibold">
                         Усього критеріїв у списку: {criteria.length}
                     </span>
@@ -395,13 +395,27 @@ export default function ReviewCriteriaPage() {
                         <Table hover responsive className="mb-0 align-middle">
                             <thead className="table-light">
                                 <tr>
-                                    <th>Назва та пояснення</th>
-                                    <th style={{ width: '130px' }}>Напрям</th>
-                                    <th style={{ width: '90px' }}>Порядок</th>
-                                    <th style={{ width: '110px' }}>Оцінок</th>
-                                    <th style={{ width: '120px' }}>Статус</th>
+                                    <th className="ps-3 ps-md-4 py-2">Назва та пояснення</th>
+                                    <th className="py-2" style={{ width: '130px' }}>
+                                        Напрям
+                                    </th>
+                                    <th className="py-2" style={{ width: '95px' }}>
+                                        Порядок
+                                    </th>
+                                    <th className="py-2" style={{ width: '110px' }}>
+                                        Оцінок
+                                    </th>
+                                    <th
+                                        className={`py-2 ${!isSuperAdmin ? 'pe-3 pe-md-4' : ''}`}
+                                        style={{ width: '130px' }}
+                                    >
+                                        Статус
+                                    </th>
                                     {isSuperAdmin && (
-                                        <th style={{ width: '210px' }} className="text-end">
+                                        <th
+                                            style={{ width: '190px' }}
+                                            className="text-end pe-3 pe-md-4 py-2"
+                                        >
                                             Дії
                                         </th>
                                     )}
@@ -413,7 +427,7 @@ export default function ReviewCriteriaPage() {
                                         key={item.id}
                                         className={!item.isActive ? 'table-light text-muted' : ''}
                                     >
-                                        <td>
+                                        <td className="ps-3 ps-md-4 py-3">
                                             <div className="fw-semibold">{item.name}</div>
                                             {item.description && (
                                                 <div className="small text-muted">
@@ -426,7 +440,7 @@ export default function ReviewCriteriaPage() {
                                                 </div>
                                             )}
                                         </td>
-                                        <td>
+                                        <td className="py-3">
                                             <Badge
                                                 bg={
                                                     item.direction === 'max'
@@ -438,15 +452,17 @@ export default function ReviewCriteriaPage() {
                                                 {item.direction === 'max' ? '↑ max' : '↓ min'}
                                             </Badge>
                                         </td>
-                                        <td>{item.sortOrder}</td>
-                                        <td>{item.scoresCount}</td>
-                                        <td>
+                                        <td className="py-3">{item.sortOrder}</td>
+                                        <td className="py-3">{item.scoresCount}</td>
+                                        <td
+                                            className={`py-3 ${!isSuperAdmin ? 'pe-3 pe-md-4' : ''}`}
+                                        >
                                             <Badge bg={item.isActive ? 'success' : 'secondary'}>
                                                 {item.isActive ? 'Активний' : 'Неактивний'}
                                             </Badge>
                                         </td>
                                         {isSuperAdmin && (
-                                            <td className="text-end text-nowrap">
+                                            <td className="text-end text-nowrap pe-3 pe-md-4 py-3">
                                                 <div className="d-inline-flex gap-1">
                                                     <Button
                                                         size="sm"

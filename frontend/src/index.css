@@ -358,3 +358,91 @@ html {
     opacity: 0.4;
     cursor: not-allowed;
 }
+
+/* Верхня навігація (Header) */
+.header-nav-link,
+.header-nav-dropdown > .nav-link {
+    border-radius: var(--bs-border-radius);
+    font-size: 1.05rem;
+    transition:
+        color 0.12s ease,
+        background-color 0.12s ease;
+}
+
+.header-nav-link:hover,
+.header-nav-dropdown > .nav-link:hover {
+    background-color: var(--bs-tertiary-bg);
+}
+
+.header-nav-link.active,
+.header-nav-dropdown > .nav-link.active {
+    color: var(--bs-navbar-active-color) !important;
+    font-weight: 600;
+}
+
+.header-active-sublabel {
+    font-weight: 400;
+    color: var(--bs-secondary-color);
+}
+
+.header-nav-dropdown .dropdown-menu {
+    min-width: 16rem;
+    padding: 0.4rem;
+    border-color: var(--bs-border-color-translucent);
+    box-shadow: var(--bs-box-shadow-sm);
+}
+
+.header-nav-dropdown .dropdown-item {
+    border-radius: var(--bs-border-radius-sm);
+    font-size: 1.05rem;
+    padding: 0.5rem 0.85rem;
+}
+
+.header-nav-dropdown .dropdown-item:active {
+    background-color: var(--bs-secondary-bg);
+    color: var(--bs-emphasis-color);
+}
+
+.header-nav-dropdown .dropdown-item.active {
+    background-color: var(--bs-tertiary-bg);
+    color: var(--bs-emphasis-color);
+    font-weight: 600;
+}
+
+.header-nav-dropdown .dropdown-item.active .header-dropdown-icon {
+    color: var(--bs-emphasis-color) !important;
+}
+
+.header-dropdown-icon {
+    width: 1.15rem;
+    text-align: center;
+    flex-shrink: 0;
+}
+
+/* Комфортні бічні відступи для першої та останньої колонки таблиць у картках */
+.card .table:not(.table-sm):not(.table-bordered) > :not(caption) > * > :first-child {
+    padding-left: 1rem;
+}
+
+.card .table:not(.table-sm):not(.table-bordered) > :not(caption) > * > :last-child {
+    padding-right: 1rem;
+}
+
+@media (min-width: 768px) {
+    .card .table:not(.table-sm):not(.table-bordered) > :not(caption) > * > :first-child {
+        padding-left: 1.5rem;
+    }
+
+    .card .table:not(.table-sm):not(.table-bordered) > :not(caption) > * > :last-child {
+        padding-right: 1.5rem;
+    }
+
+    /* У таблицях усередині Card.Body з власними відступами достатньо 1rem від краю таблиці */
+    .card .card-body:not(.p-0) .table:not(.table-sm):not(.table-bordered) > :not(caption) > * > :first-child {
+        padding-left: 1rem;
+    }
+
+    .card .card-body:not(.p-0) .table:not(.table-sm):not(.table-bordered) > :not(caption) > * > :last-child {
+        padding-right: 1rem;
+    }
+}
