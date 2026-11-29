@@ -17,11 +17,17 @@ import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { Auth } from '../auth/decorators/auth.decorator.js';
 import type { JwtPayload } from '../auth/auth.service.js';
+import { CampaignAnalyticsService } from './campaign-analytics.service.js';
+import { CampaignRequestsService } from './campaign-requests.service.js';
 import { CampaignsService } from './campaigns.service.js';
 import { AssignThesisDto } from './dto/assign-thesis.dto.js';
 import { CreateCampaignDto } from './dto/create-campaign.dto.js';
+import { CreateSupervisionRequestDto } from './dto/create-supervision-request.dto.js';
+import { DecideSupervisionRequestDto } from './dto/decide-supervision-request.dto.js';
 import { ListCampaignsQueryDto } from './dto/list-campaigns-query.dto.js';
 import { ManageCampaignGroupsDto } from './dto/manage-campaign-groups.dto.js';
+import { SaveSelectionSessionDto } from './dto/save-selection-session.dto.js';
+import { SubmitSupervisorReviewDto } from './dto/submit-supervisor-review.dto.js';
 import { UpdateCampaignStatusDto } from './dto/update-campaign-status.dto.js';
 import { UpdateCampaignDto } from './dto/update-campaign.dto.js';
 import { UpdateMySupervisorQuotaDto } from './dto/update-my-supervisor-quota.dto.js';
@@ -35,7 +41,11 @@ type AuthenticatedRequest = Request & { user: JwtPayload };
 @Auth()
 @Controller('campaigns')
 export class CampaignsController {
-  constructor(private readonly campaignsService: CampaignsService) {}
+  constructor(
+    private readonly campaignsService: CampaignsService,
+    private readonly campaignRequestsService: CampaignRequestsService,
+    private readonly campaignAnalyticsService: CampaignAnalyticsService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -77,6 +87,120 @@ export class CampaignsController {
     @Param('id', ParseIntPipe) id: number,
   ) {
     return this.campaignsService.getWorkspace(id, req.user.sub, req.user.role);
+  }
+
+  @Get(':id/analytics')
+  @ApiOperation({
+    summary: 'Отримати агреговані обʼєктивні показники керівників (C1–C11) для підбору TOPSIS',
+  })
+  getAnalytics(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.campaignAnalyticsService.getCampaignAnalytics(
+      id,
+      req.user.sub,
+      req.user.role,
+    );
+  }
+
+  @Get(':id/selection-session')
+  @Auth('student')
+  @ApiOperation({
+    summary: 'Завантажити збережену сесію двофазового вибору керівника (TOPSIS)',
+  })
+  getSelectionSession(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.campaignAnalyticsService.getSelectionSession(id, req.user.sub);
+  }
+
+  @Put(':id/selection-session')
+  @Auth('student')
+  @ApiOperation({
+    summary: 'Зберегти поточний стан сесії двофазового вибору керівника (TOPSIS)',
+  })
+  saveSelectionSession(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SaveSelectionSessionDto,
+  ) {
+    return this.campaignAnalyticsService.saveSelectionSession(
+      id,
+      req.user.sub,
+      dto,
+    );
+  }
+
+  @Post(':id/my-thesis/review')
+  @Auth('student')
+  @ApiOperation({
+    summary: 'Залишити анонімний відгук про наукового керівника після захисту роботи',
+    description:
+      'Оцінки зберігаються без жодного звʼязку зі студентом або роботою; факт голосування фіксується окремо для захисту від повторного подання.',
+  })
+  submitMyThesisReview(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SubmitSupervisorReviewDto,
+  ) {
+    return this.campaignAnalyticsService.submitMyThesisReview(
+      id,
+      req.user.sub,
+      dto,
+    );
+  }
+
+  @Post(':id/requests')
+  @Auth('student')
+  @ApiOperation({
+    summary: 'Подати заявку науковому керівнику на керівництво роботою',
+  })
+  createRequest(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CreateSupervisionRequestDto,
+  ) {
+    return this.campaignRequestsService.createRequest(req.user.sub, id, dto);
+  }
+
+  @Post(':id/requests/:requestId/withdraw')
+  @Auth('student')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Відкликати власну активну заявку до наукового керівника',
+  })
+  withdrawRequest(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('requestId', ParseIntPipe) requestId: number,
+  ) {
+    return this.campaignRequestsService.withdrawRequest(
+      req.user.sub,
+      id,
+      requestId,
+    );
+  }
+
+  @Post(':id/requests/:requestId/decision')
+  @Auth('supervisor')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Прийняти або відхилити вхідну заявку студента на керівництво',
+  })
+  decideRequest(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('requestId', ParseIntPipe) requestId: number,
+    @Body() dto: DecideSupervisionRequestDto,
+  ) {
+    return this.campaignRequestsService.decideRequest(
+      req.user.sub,
+      id,
+      requestId,
+      dto,
+    );
   }
 
   @Patch(':id')

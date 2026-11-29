@@ -27,6 +27,7 @@ const NAV_LINKS: NavLinkItem[] = [
     { to: '/admin/groups', label: 'Групи', roles: ['admin'] },
     { to: '/admin/users', label: 'Користувачі', roles: ['admin'] },
     { to: '/admin/invitations', label: 'Запрошення', roles: ['admin'] },
+    { to: '/admin/review-criteria', label: 'Критерії', roles: ['admin'] },
 ];
 
 export default function Header() {

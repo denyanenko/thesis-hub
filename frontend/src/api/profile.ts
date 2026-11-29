@@ -35,6 +35,9 @@ export interface UserProfile {
         academicDegree: string | null;
         academicTitle: string | null;
         position: string | null;
+        publicationsCount: number;
+        priorSupervisedCount: number;
+        researchInterests: string | null;
         orgUnit: OrgUnit;
     } | null;
     admin: {
@@ -45,5 +48,14 @@ export interface UserProfile {
 
 export async function fetchProfile(): Promise<UserProfile> {
     const { data } = await http.get<UserProfile>('/profile');
+    return data;
+}
+
+export async function updateSupervisorProfile(payload: {
+    publicationsCount?: number;
+    priorSupervisedCount?: number;
+    researchInterests?: string | null;
+}): Promise<UserProfile> {
+    const { data } = await http.patch<UserProfile>('/profile/supervisor', payload);
     return data;
 }

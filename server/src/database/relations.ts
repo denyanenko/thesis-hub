@@ -16,6 +16,12 @@ import {
   campaignStudentOverrides,
   campaignSupervisors,
   theses,
+  supervisionRequests,
+  reviewCriteria,
+  thesisReviewSubmissions,
+  supervisorReviews,
+  supervisorReviewScores,
+  campaignSelectionSessions,
 } from './schema.js';
 
 export const orgUnitsRelations = relations(orgUnits, ({ one, many }) => ({
@@ -98,6 +104,8 @@ export const studentsRelations = relations(students, ({ one, many }) => ({
   }),
   campaignOverrides: many(campaignStudentOverrides),
   theses: many(theses),
+  supervisionRequests: many(supervisionRequests),
+  selectionSessions: many(campaignSelectionSessions),
 }));
 
 export const usersRelations = relations(users, ({ one, many }) => ({
@@ -125,6 +133,8 @@ export const supervisorsRelations = relations(supervisors, ({ one, many }) => ({
   }),
   campaignSettings: many(campaignSupervisors),
   theses: many(theses),
+  supervisionRequests: many(supervisionRequests),
+  reviews: many(supervisorReviews),
 }));
 
 export const adminsRelations = relations(admins, ({ one }) => ({
@@ -197,6 +207,8 @@ export const thesisCampaignsRelations = relations(
     studentOverrides: many(campaignStudentOverrides),
     supervisorSettings: many(campaignSupervisors),
     theses: many(theses),
+    supervisionRequests: many(supervisionRequests),
+    selectionSessions: many(campaignSelectionSessions),
   }),
 );
 
@@ -259,4 +271,82 @@ export const thesesRelations = relations(theses, ({ one }) => ({
     fields: [theses.groupId],
     references: [groups.id],
   }),
+  reviewSubmission: one(thesisReviewSubmissions, {
+    fields: [theses.id],
+    references: [thesisReviewSubmissions.thesisId],
+  }),
 }));
+
+export const supervisionRequestsRelations = relations(
+  supervisionRequests,
+  ({ one }) => ({
+    campaign: one(thesisCampaigns, {
+      fields: [supervisionRequests.campaignId],
+      references: [thesisCampaigns.id],
+    }),
+    student: one(students, {
+      fields: [supervisionRequests.studentUserId],
+      references: [students.userId],
+    }),
+    supervisor: one(supervisors, {
+      fields: [supervisionRequests.supervisorUserId],
+      references: [supervisors.userId],
+    }),
+  }),
+);
+
+export const reviewCriteriaRelations = relations(
+  reviewCriteria,
+  ({ many }) => ({
+    reviewScores: many(supervisorReviewScores),
+  }),
+);
+
+export const thesisReviewSubmissionsRelations = relations(
+  thesisReviewSubmissions,
+  ({ one }) => ({
+    thesis: one(theses, {
+      fields: [thesisReviewSubmissions.thesisId],
+      references: [theses.id],
+    }),
+  }),
+);
+
+export const supervisorReviewsRelations = relations(
+  supervisorReviews,
+  ({ one, many }) => ({
+    supervisor: one(supervisors, {
+      fields: [supervisorReviews.supervisorUserId],
+      references: [supervisors.userId],
+    }),
+    scores: many(supervisorReviewScores),
+  }),
+);
+
+export const supervisorReviewScoresRelations = relations(
+  supervisorReviewScores,
+  ({ one }) => ({
+    review: one(supervisorReviews, {
+      fields: [supervisorReviewScores.reviewId],
+      references: [supervisorReviews.id],
+    }),
+    criterion: one(reviewCriteria, {
+      fields: [supervisorReviewScores.criterionId],
+      references: [reviewCriteria.id],
+    }),
+  }),
+);
+
+export const campaignSelectionSessionsRelations = relations(
+  campaignSelectionSessions,
+  ({ one }) => ({
+    campaign: one(thesisCampaigns, {
+      fields: [campaignSelectionSessions.campaignId],
+      references: [thesisCampaigns.id],
+    }),
+    student: one(students, {
+      fields: [campaignSelectionSessions.studentUserId],
+      references: [students.userId],
+    }),
+  }),
+);

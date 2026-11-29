@@ -13,6 +13,7 @@ import {
     type CampaignWorkspaceResponse,
 } from '../api/campaigns';
 import { ApiError } from '../api/client';
+import AdminCampaignRequestsSection from '../components/campaigns/AdminCampaignRequestsSection';
 import AdminCampaignWorkspace from '../components/campaigns/AdminCampaignWorkspace';
 import CampaignPhaseStepper from '../components/campaigns/CampaignPhaseStepper';
 import StudentCampaignViews from '../components/campaigns/StudentCampaignViews';
@@ -154,11 +155,14 @@ export default function CampaignWorkspacePage() {
 
             {/* Динамічний робочий простір залежно від ролі та стану */}
             {viewerRole === 'admin' && (
-                <AdminCampaignWorkspace
-                    workspace={workspace}
-                    onWorkspaceUpdated={handleWorkspaceUpdated}
-                    onDeleted={handleDeleted}
-                />
+                <>
+                    <AdminCampaignWorkspace
+                        workspace={workspace}
+                        onWorkspaceUpdated={handleWorkspaceUpdated}
+                        onDeleted={handleDeleted}
+                    />
+                    <AdminCampaignRequestsSection workspace={workspace} />
+                </>
             )}
             {viewerRole === 'supervisor' && (
                 <SupervisorCampaignView
@@ -167,7 +171,10 @@ export default function CampaignWorkspacePage() {
                 />
             )}
             {viewerRole === 'student' && (
-                <StudentCampaignViews workspace={workspace} />
+                <StudentCampaignViews
+                    workspace={workspace}
+                    onWorkspaceUpdated={handleWorkspaceUpdated}
+                />
             )}
         </Container>
     );

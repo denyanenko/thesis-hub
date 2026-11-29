@@ -14,6 +14,7 @@ import { GroupsModule } from './groups/groups.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { UsersModule } from './users/users.module.js';
 import { CampaignsModule } from './campaigns/campaigns.module.js';
+import { ReviewCriteriaModule } from './review-criteria/review-criteria.module.js';
 
 @Module({
   imports: [
@@ -59,6 +60,7 @@ import { CampaignsModule } from './campaigns/campaigns.module.js';
     InvitationsModule,
     UsersModule,
     CampaignsModule,
+    ReviewCriteriaModule,
     MailModule,
   ],
   controllers: [AppController],

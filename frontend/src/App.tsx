@@ -16,6 +16,7 @@ import EducationalProgramsPage from './pages/EducationalProgramsPage';
 import GroupsPage from './pages/GroupsPage';
 import UsersPage from './pages/UsersPage';
 import InvitationsPage from './pages/InvitationsPage';
+import ReviewCriteriaPage from './pages/ReviewCriteriaPage';
 import AcceptInvitationPage from './pages/AcceptInvitationPage';
 import ForbiddenPage from './pages/ForbiddenPage';
 import NotFoundPage from './pages/NotFoundPage';
@@ -55,6 +56,7 @@ export default function App() {
                     <Route path="admin/groups" element={<GroupsPage />} />
                     <Route path="admin/users" element={<UsersPage />} />
                     <Route path="admin/invitations" element={<InvitationsPage />} />
+                    <Route path="admin/review-criteria" element={<ReviewCriteriaPage />} />
                 </Route>
                 <Route path="*" element={<NotFoundPage />} />
             </Route>

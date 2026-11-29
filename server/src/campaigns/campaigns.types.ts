@@ -1,5 +1,6 @@
 import type { DegreeLevel } from '../educational-programs/educational-programs.types.js';
 import type { AdminActor, OrgUnitType } from '../org-units/org-units.types.js';
+import type { CriterionDirection } from '../review-criteria/review-criteria.types.js';
 import type { UserAccountStatus, UserRole } from '../users/users.types.js';
 
 export type CampaignStatus =
@@ -21,6 +22,13 @@ export type ThesisStatus =
   | 'failed'
   | 'withdrawn';
 
+export type SupervisionRequestStatus =
+  | 'pending'
+  | 'accepted'
+  | 'rejected'
+  | 'withdrawn'
+  | 'expired';
+
 export interface CampaignOrgUnitRef {
   id: number;
   name: string;
@@ -41,6 +49,7 @@ export interface CampaignStatsSummary {
   unassignedStudentsCount: number;
   participatingSupervisorsCount: number;
   totalSupervisorQuota: number | null;
+  pendingRequestsCount: number;
 }
 
 export interface CampaignMyThesisSummary {
@@ -48,6 +57,9 @@ export interface CampaignMyThesisSummary {
   status: ThesisStatus;
   titleUk: string | null;
   titleEn: string | null;
+  defenseGrade?: number | null;
+  deadlinesMetPercent?: number | null;
+  hasSubmittedReview?: boolean;
   assignedAt: string;
   defendedAt: string | null;
   supervisor: {
@@ -183,6 +195,9 @@ export interface CampaignSupervisorItem {
   academicDegree: string | null;
   academicTitle: string | null;
   position: string | null;
+  publicationsCount: number;
+  priorSupervisedCount: number;
+  researchInterests: string | null;
   department: CampaignOrgUnitRef | null;
   isFromSubtree: boolean;
   isExternal: boolean;
@@ -230,6 +245,39 @@ export interface CampaignSupervisorThesisItem {
   };
 }
 
+export interface CampaignSupervisionRequestItem {
+  id: number;
+  campaignId: number;
+  status: SupervisionRequestStatus;
+  proposedTitleUk: string | null;
+  motivationMessage: string | null;
+  supervisorComment: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  student: {
+    userId: number;
+    firstName: string;
+    lastName: string;
+    patronymic: string | null;
+    email: string;
+    studentNumber: string;
+    groupName: string | null;
+  };
+  supervisor: {
+    userId: number;
+    firstName: string;
+    lastName: string;
+    patronymic: string | null;
+    email: string;
+    academicDegree: string | null;
+    academicTitle: string | null;
+    position: string | null;
+    departmentName: string | null;
+    departmentShortName: string | null;
+  };
+}
+
 export type WorkspaceUiMode =
   | 'admin_manage'
   | 'student_preparation'
@@ -255,6 +303,9 @@ export interface CampaignWorkspaceResponse {
   myThesis: CampaignMyThesisSummary | null;
   mySupervisor: CampaignMySupervisorSummary | null;
   mySupervisedTheses: CampaignSupervisorThesisItem[];
+  myRequests: CampaignSupervisionRequestItem[];
+  incomingRequests: CampaignSupervisionRequestItem[];
+  requests: CampaignSupervisionRequestItem[];
   warnings: string[];
 }
 
@@ -286,4 +337,34 @@ export interface CampaignCandidateSupervisor {
   departmentName: string | null;
   departmentShortName: string | null;
   alreadyInPool: boolean;
+}
+
+export interface CampaignAnalyticsCriterion {
+  key: string;
+  code: string;
+  name: string;
+  description: string | null;
+  category: 'academic' | 'review';
+  unit: string;
+  direction: CriterionDirection;
+  reviewCriterionId: number | null;
+}
+
+export interface CampaignSupervisorAnalyticsItem {
+  userId: number;
+  reviewsCount: number;
+  historicalDefendedCount: number;
+  metrics: Record<string, number | null>;
+}
+
+export interface CampaignAnalyticsResponse {
+  campaignId: number;
+  criteria: CampaignAnalyticsCriterion[];
+  supervisors: CampaignSupervisorAnalyticsItem[];
+}
+
+export interface CampaignSelectionSessionResponse {
+  campaignId: number;
+  state: Record<string, unknown> | null;
+  updatedAt: string | null;
 }

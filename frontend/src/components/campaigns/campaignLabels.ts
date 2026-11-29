@@ -1,4 +1,8 @@
-import type { CampaignStatus, ThesisStatus } from '../../api/campaigns';
+import type {
+    CampaignStatus,
+    SupervisionRequestStatus,
+    ThesisStatus,
+} from '../../api/campaigns';
 import type { DegreeLevel } from '../../api/educationalPrograms';
 
 export const CAMPAIGN_STATUS_STEPS: CampaignStatus[] = [
@@ -62,6 +66,37 @@ export const THESIS_STATUS_META: Record<
     defended: { label: 'Захищено', badgeBg: 'success' },
     failed: { label: 'Не захищено', badgeBg: 'danger' },
     withdrawn: { label: 'Знято з участі', badgeBg: 'secondary' },
+};
+
+export const SUPERVISION_REQUEST_STATUS_META: Record<
+    SupervisionRequestStatus,
+    { label: string; badgeBg: string; icon: string }
+> = {
+    pending: {
+        label: 'Очікує розгляду',
+        badgeBg: 'primary',
+        icon: 'bi-hourglass-split',
+    },
+    accepted: {
+        label: 'Прийнято',
+        badgeBg: 'success',
+        icon: 'bi-check-circle-fill',
+    },
+    rejected: {
+        label: 'Відхилено',
+        badgeBg: 'danger',
+        icon: 'bi-x-circle-fill',
+    },
+    withdrawn: {
+        label: 'Відкликано',
+        badgeBg: 'secondary',
+        icon: 'bi-arrow-return-left',
+    },
+    expired: {
+        label: 'Скасовано автоматично',
+        badgeBg: 'secondary',
+        icon: 'bi-dash-circle',
+    },
 };
 
 export const DEGREE_LEVEL_LABELS: Record<DegreeLevel, string> = {

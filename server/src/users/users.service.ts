@@ -20,6 +20,7 @@ import {
 import { DRIZZLE, type DrizzleDB } from '../database/database.module.js';
 import {
   admins,
+  campaignSelectionSessions,
   campaignStudentOverrides,
   campaignSupervisors,
   educationalPrograms,
@@ -28,6 +29,8 @@ import {
   refreshTokens,
   specialties,
   students,
+  supervisionRequests,
+  supervisorReviews,
   supervisors,
   theses,
   userInvitations,
@@ -1274,7 +1277,7 @@ export class UsersService {
   /**
    * Повертає мапу причин блокування фізичного видалення користувачів через наявність
    * пов’язаних предметних записів (кваліфікаційні роботи, заявки до керівників,
-   * рецензії, протоколи тощо).
+   * відгуки студентів, сесії вибору керівника тощо).
    *
    * При додаванні нових предметних таблиць із зовнішніми ключами на `users` / `students` /
    * `supervisors` / `admins` (із `ON DELETE RESTRICT`) обов’язково доповнити цей метод,
@@ -1288,7 +1291,14 @@ export class UsersService {
       return reasons;
     }
 
-    const [thesisRows, overrideRows, supervisorSettingRows] = await Promise.all([
+    const [
+      thesisRows,
+      requestRows,
+      reviewRows,
+      selectionSessionRows,
+      overrideRows,
+      supervisorSettingRows,
+    ] = await Promise.all([
       this.db
         .select({
           studentUserId: theses.studentUserId,
@@ -1301,6 +1311,26 @@ export class UsersService {
             inArray(theses.supervisorUserId, userIds),
           ),
         ),
+      this.db
+        .select({
+          studentUserId: supervisionRequests.studentUserId,
+          supervisorUserId: supervisionRequests.supervisorUserId,
+        })
+        .from(supervisionRequests)
+        .where(
+          or(
+            inArray(supervisionRequests.studentUserId, userIds),
+            inArray(supervisionRequests.supervisorUserId, userIds),
+          ),
+        ),
+      this.db
+        .select({ supervisorUserId: supervisorReviews.supervisorUserId })
+        .from(supervisorReviews)
+        .where(inArray(supervisorReviews.supervisorUserId, userIds)),
+      this.db
+        .select({ studentUserId: campaignSelectionSessions.studentUserId })
+        .from(campaignSelectionSessions)
+        .where(inArray(campaignSelectionSessions.studentUserId, userIds)),
       this.db
         .select({ studentUserId: campaignStudentOverrides.studentUserId })
         .from(campaignStudentOverrides)
@@ -1324,6 +1354,42 @@ export class UsersService {
         reasons.set(
           row.supervisorUserId,
           'Неможливо видалити наукового керівника, оскільки за ним закріплені кваліфікаційні роботи в кампаніях. Залиште обліковий запис деактивованим.',
+        );
+      }
+    }
+
+    for (const row of requestRows) {
+      if (userIdSet.has(row.studentUserId) && !reasons.has(row.studentUserId)) {
+        reasons.set(
+          row.studentUserId,
+          'Неможливо видалити студента, оскільки з ним пов’язані заявки на наукове керівництво. Залиште обліковий запис деактивованим.',
+        );
+      }
+      if (
+        userIdSet.has(row.supervisorUserId) &&
+        !reasons.has(row.supervisorUserId)
+      ) {
+        reasons.set(
+          row.supervisorUserId,
+          'Неможливо видалити наукового керівника, оскільки з ним пов’язані заявки студентів на керівництво. Залиште обліковий запис деактивованим.',
+        );
+      }
+    }
+
+    for (const row of reviewRows) {
+      if (!reasons.has(row.supervisorUserId)) {
+        reasons.set(
+          row.supervisorUserId,
+          'Неможливо видалити наукового керівника, оскільки для нього збережено анонімні відгуки студентів. Залиште обліковий запис деактивованим.',
+        );
+      }
+    }
+
+    for (const row of selectionSessionRows) {
+      if (!reasons.has(row.studentUserId)) {
+        reasons.set(
+          row.studentUserId,
+          'Неможливо видалити студента, оскільки для нього збережено сесію вибору керівника в кампанії. Залиште обліковий запис деактивованим.',
         );
       }
     }

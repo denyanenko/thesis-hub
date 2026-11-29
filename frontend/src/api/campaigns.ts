@@ -2,12 +2,17 @@ import { http } from './client';
 import type { UserRole } from './auth';
 import type { DegreeLevel } from './educationalPrograms';
 import type { AdminActor, OrgUnitType } from './orgUnits';
+import type { CriterionDirection } from './reviewCriteria';
 import type { UserAccountStatus } from './users';
 
 export const CAMPAIGNS_KEY = ['campaigns'] as const;
 export const CAMPAIGNS_CATALOG_KEY = ['campaigns', 'catalog'] as const;
 export const campaignWorkspaceKey = (id: number) =>
     ['campaigns', id, 'workspace'] as const;
+export const campaignAnalyticsKey = (id: number) =>
+    ['campaigns', id, 'analytics'] as const;
+export const campaignSelectionSessionKey = (id: number) =>
+    ['campaigns', id, 'selection-session'] as const;
 
 export type CampaignStatus =
     | 'draft'
@@ -27,6 +32,13 @@ export type ThesisStatus =
     | 'defended'
     | 'failed'
     | 'withdrawn';
+
+export type SupervisionRequestStatus =
+    | 'pending'
+    | 'accepted'
+    | 'rejected'
+    | 'withdrawn'
+    | 'expired';
 
 export type WorkspaceUiMode =
     | 'admin_manage'
@@ -62,6 +74,7 @@ export interface CampaignStatsSummary {
     unassignedStudentsCount: number;
     participatingSupervisorsCount: number;
     totalSupervisorQuota: number | null;
+    pendingRequestsCount: number;
 }
 
 export interface CampaignMyThesisSummary {
@@ -69,6 +82,9 @@ export interface CampaignMyThesisSummary {
     status: ThesisStatus;
     titleUk: string | null;
     titleEn: string | null;
+    defenseGrade?: number | null;
+    deadlinesMetPercent?: number | null;
+    hasSubmittedReview?: boolean;
     assignedAt: string;
     defendedAt: string | null;
     supervisor: {
@@ -199,6 +215,9 @@ export interface CampaignSupervisorItem {
     academicDegree: string | null;
     academicTitle: string | null;
     position: string | null;
+    publicationsCount: number;
+    priorSupervisedCount: number;
+    researchInterests: string | null;
     department: CampaignOrgUnitRef | null;
     isFromSubtree: boolean;
     isExternal: boolean;
@@ -246,6 +265,39 @@ export interface CampaignSupervisorThesisItem {
     };
 }
 
+export interface CampaignSupervisionRequestItem {
+    id: number;
+    campaignId: number;
+    status: SupervisionRequestStatus;
+    proposedTitleUk: string | null;
+    motivationMessage: string | null;
+    supervisorComment: string | null;
+    decidedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+    student: {
+        userId: number;
+        firstName: string;
+        lastName: string;
+        patronymic: string | null;
+        email: string;
+        studentNumber: string;
+        groupName: string | null;
+    };
+    supervisor: {
+        userId: number;
+        firstName: string;
+        lastName: string;
+        patronymic: string | null;
+        email: string;
+        academicDegree: string | null;
+        academicTitle: string | null;
+        position: string | null;
+        departmentName: string | null;
+        departmentShortName: string | null;
+    };
+}
+
 export interface CampaignWorkspaceResponse {
     viewerRole: UserRole;
     uiMode: WorkspaceUiMode;
@@ -257,7 +309,40 @@ export interface CampaignWorkspaceResponse {
     myThesis: CampaignMyThesisSummary | null;
     mySupervisor: CampaignMySupervisorSummary | null;
     mySupervisedTheses: CampaignSupervisorThesisItem[];
+    myRequests: CampaignSupervisionRequestItem[];
+    incomingRequests: CampaignSupervisionRequestItem[];
+    requests: CampaignSupervisionRequestItem[];
     warnings: string[];
+}
+
+export interface CampaignAnalyticsCriterion {
+    key: string;
+    code: string;
+    name: string;
+    description: string | null;
+    category: 'academic' | 'review';
+    unit: string;
+    direction: CriterionDirection;
+    reviewCriterionId: number | null;
+}
+
+export interface CampaignSupervisorAnalyticsItem {
+    userId: number;
+    reviewsCount: number;
+    historicalDefendedCount: number;
+    metrics: Record<string, number | null>;
+}
+
+export interface CampaignAnalyticsResponse {
+    campaignId: number;
+    criteria: CampaignAnalyticsCriterion[];
+    supervisors: CampaignSupervisorAnalyticsItem[];
+}
+
+export interface CampaignSelectionSessionResponse {
+    campaignId: number;
+    state: Record<string, unknown> | null;
+    updatedAt: string | null;
 }
 
 export interface CampaignCandidateStudent {
@@ -356,6 +441,89 @@ export async function fetchCampaignWorkspace(
 ): Promise<CampaignWorkspaceResponse> {
     const { data } = await http.get<CampaignWorkspaceResponse>(
         `/campaigns/${id}/workspace`,
+    );
+    return data;
+}
+
+export async function fetchCampaignAnalytics(
+    id: number,
+): Promise<CampaignAnalyticsResponse> {
+    const { data } = await http.get<CampaignAnalyticsResponse>(
+        `/campaigns/${id}/analytics`,
+    );
+    return data;
+}
+
+export async function fetchSelectionSession(
+    id: number,
+): Promise<CampaignSelectionSessionResponse> {
+    const { data } = await http.get<CampaignSelectionSessionResponse>(
+        `/campaigns/${id}/selection-session`,
+    );
+    return data;
+}
+
+export async function saveSelectionSession(
+    id: number,
+    state: Record<string, unknown>,
+): Promise<CampaignSelectionSessionResponse> {
+    const { data } = await http.put<CampaignSelectionSessionResponse>(
+        `/campaigns/${id}/selection-session`,
+        { state },
+    );
+    return data;
+}
+
+export async function submitMyThesisReview(
+    campaignId: number,
+    payload: {
+        scores: Array<{ criterionId: number; score: number }>;
+        comment?: string | null;
+    },
+): Promise<CampaignWorkspaceResponse> {
+    const { data } = await http.post<CampaignWorkspaceResponse>(
+        `/campaigns/${campaignId}/my-thesis/review`,
+        payload,
+    );
+    return data;
+}
+
+export async function createSupervisionRequest(
+    campaignId: number,
+    payload: {
+        supervisorUserId: number;
+        proposedTitleUk?: string | null;
+        motivationMessage?: string | null;
+    },
+): Promise<CampaignWorkspaceResponse> {
+    const { data } = await http.post<CampaignWorkspaceResponse>(
+        `/campaigns/${campaignId}/requests`,
+        payload,
+    );
+    return data;
+}
+
+export async function withdrawSupervisionRequest(
+    campaignId: number,
+    requestId: number,
+): Promise<CampaignWorkspaceResponse> {
+    const { data } = await http.post<CampaignWorkspaceResponse>(
+        `/campaigns/${campaignId}/requests/${requestId}/withdraw`,
+    );
+    return data;
+}
+
+export async function decideSupervisionRequest(
+    campaignId: number,
+    requestId: number,
+    payload: {
+        decision: 'accept' | 'reject';
+        comment?: string | null;
+    },
+): Promise<CampaignWorkspaceResponse> {
+    const { data } = await http.post<CampaignWorkspaceResponse>(
+        `/campaigns/${campaignId}/requests/${requestId}/decision`,
+        payload,
     );
     return data;
 }

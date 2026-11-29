@@ -9,6 +9,7 @@ import type {
   CampaignMyThesisSummary,
   CampaignOrgUnitRef,
   CampaignStatus,
+  SupervisionRequestStatus,
   WorkspaceUiMode,
 } from './campaigns.types.js';
 
@@ -34,6 +35,17 @@ export const CAMPAIGN_STATUS_ORDER: Record<CampaignStatus, number> = {
   defense: 2,
   draft: 3,
   completed: 4,
+};
+
+export const SUPERVISION_REQUEST_STATUS_ORDER: Record<
+  SupervisionRequestStatus,
+  number
+> = {
+  pending: 0,
+  accepted: 1,
+  rejected: 2,
+  withdrawn: 3,
+  expired: 4,
 };
 
 export function compareUk(a: string, b: string): number {
@@ -193,6 +205,16 @@ export function mapCampaignPgError(
         'Для цього студента вже існує кваліфікаційна робота в цій кампанії',
       );
     }
+    if (message.includes('uq_supervision_requests_pending_pair')) {
+      throw new ConflictException(
+        'Ви вже надіслали активну заявку цьому науковому керівнику',
+      );
+    }
+    if (message.includes('thesis_review_submissions_pkey')) {
+      throw new ConflictException(
+        'Ви вже залишили анонімний відгук за цією кваліфікаційною роботою',
+      );
+    }
     throw new ConflictException(
       'Запис із такими унікальними даними вже існує',
     );
@@ -221,6 +243,11 @@ export function mapCampaignPgError(
     if (message.includes('inactive org unit')) {
       throw new BadRequestException(
         'Неможливо прив’язати кампанію до неактивного підрозділу',
+      );
+    }
+    if (message.includes('Cannot submit supervisor review')) {
+      throw new ConflictException(
+        'Залишити анонімний відгук про керівника можна лише після захисту кваліфікаційної роботи',
       );
     }
     throw new BadRequestException(

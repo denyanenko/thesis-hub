@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
+import ButtonGroup from 'react-bootstrap/ButtonGroup';
 import Card from 'react-bootstrap/Card';
 import Col from 'react-bootstrap/Col';
 import Form from 'react-bootstrap/Form';
@@ -11,9 +12,11 @@ import Row from 'react-bootstrap/Row';
 import Spinner from 'react-bootstrap/Spinner';
 import Table from 'react-bootstrap/Table';
 import {
+    decideSupervisionRequest,
     updateMySupervisorQuota,
     type CampaignListItem,
     type CampaignMySupervisorSummary,
+    type CampaignSupervisionRequestItem,
     type CampaignWorkspaceResponse,
 } from '../../api/campaigns';
 import { ApiError } from '../../api/client';
@@ -21,6 +24,7 @@ import { useIsDesktop } from '../../hooks/useMediaQuery';
 import {
     formatDateTimeShort,
     formatFullName,
+    SUPERVISION_REQUEST_STATUS_META,
     THESIS_STATUS_META,
 } from './campaignLabels';
 import QuotaStepperInput from './QuotaStepperInput';
@@ -35,6 +39,156 @@ interface EditMyQuotaModalProps {
     mySupervisor: CampaignMySupervisorSummary;
     onHide: () => void;
     onUpdated: (next: CampaignWorkspaceResponse) => void;
+}
+
+interface DecideRequestModalProps {
+    campaignId: number;
+    request: CampaignSupervisionRequestItem;
+    decision: 'accept' | 'reject';
+    onHide: () => void;
+    onDecided: (next: CampaignWorkspaceResponse) => void;
+}
+
+function DecideRequestModal({
+    campaignId,
+    request,
+    decision,
+    onHide,
+    onDecided,
+}: DecideRequestModalProps) {
+    const [comment, setComment] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const isAccept = decision === 'accept';
+
+    const handleSubmit = async (e: FormEvent) => {
+        e.preventDefault();
+        setError(null);
+        setSubmitting(true);
+        try {
+            const next = await decideSupervisionRequest(campaignId, request.id, {
+                decision,
+                comment: comment.trim() || null,
+            });
+            onDecided(next);
+            onHide();
+        } catch (err) {
+            setError(
+                err instanceof ApiError
+                    ? err.message
+                    : 'Не вдалося зберегти рішення за заявкою. Спробуйте ще раз.',
+            );
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    return (
+        <Modal show onHide={onHide} centered>
+            <Form onSubmit={handleSubmit}>
+                <Modal.Header closeButton>
+                    <Modal.Title>
+                        {isAccept ? 'Прийняти заявку студента' : 'Відхилити заявку студента'}
+                    </Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    {error && (
+                        <Alert variant="danger" className="py-2">
+                            {error}
+                        </Alert>
+                    )}
+
+                    <div className="bg-light rounded-3 p-3 mb-3 small">
+                        <div className="fw-bold fs-6">{formatFullName(request.student)}</div>
+                        <div className="text-muted">
+                            {request.student.groupName ?? 'Без групи'} ·{' '}
+                            {request.student.studentNumber} · {request.student.email}
+                        </div>
+                        {request.proposedTitleUk && (
+                            <div className="mt-2 pt-2 border-top">
+                                <span className="text-muted">Орієнтовна тема: </span>
+                                <span className="fw-medium">{request.proposedTitleUk}</span>
+                            </div>
+                        )}
+                        {request.motivationMessage && (
+                            <div
+                                className="mt-2 text-body-secondary"
+                                style={{ whiteSpace: 'pre-line' }}
+                            >
+                                {request.motivationMessage}
+                            </div>
+                        )}
+                    </div>
+
+                    <Alert variant={isAccept ? 'info' : 'warning'} className="py-2 small">
+                        {isAccept ? (
+                            <>
+                                <i className="bi bi-info-circle me-2" />
+                                Після підтвердження студента буде автоматично закріплено за вами
+                                як виконавця кваліфікаційної роботи, а решту його активних заявок
+                                у цій кампанії буде скасовано автоматично.
+                            </>
+                        ) : (
+                            <>
+                                <i className="bi bi-exclamation-circle me-2" />
+                                Заявку буде відхилено. Студент побачить ваш коментар (якщо ви
+                                його додасте) та зможе подати заявку іншому науковому керівнику.
+                            </>
+                        )}
+                    </Alert>
+
+                    <Form.Group>
+                        <Form.Label htmlFor="decide-request-comment">
+                            Коментар для студента{' '}
+                            <span className="text-muted fw-normal">(необов’язково)</span>
+                        </Form.Label>
+                        <Form.Control
+                            id="decide-request-comment"
+                            as="textarea"
+                            rows={3}
+                            value={comment}
+                            onChange={(e) => setComment(e.target.value)}
+                            maxLength={1000}
+                            placeholder={
+                                isAccept
+                                    ? 'Напр.: Вітаю! Напишіть на пошту для узгодження першої консультації…'
+                                    : 'Напр.: Тематика поза моїм профілем або набір за цим напрямом завершено…'
+                            }
+                            disabled={submitting}
+                        />
+                    </Form.Group>
+                </Modal.Body>
+                <Modal.Footer>
+                    <Button variant="outline-secondary" onClick={onHide} disabled={submitting}>
+                        Скасувати
+                    </Button>
+                    <Button
+                        type="submit"
+                        variant={isAccept ? 'success' : 'danger'}
+                        disabled={submitting}
+                    >
+                        {submitting ? (
+                            <>
+                                <Spinner size="sm" className="me-2" />
+                                Збереження…
+                            </>
+                        ) : isAccept ? (
+                            <>
+                                <i className="bi bi-check-lg me-1" />
+                                Прийняти заявку
+                            </>
+                        ) : (
+                            <>
+                                <i className="bi bi-x-lg me-1" />
+                                Відхилити заявку
+                            </>
+                        )}
+                    </Button>
+                </Modal.Footer>
+            </Form>
+        </Modal>
+    );
 }
 
 function EditMyQuotaModal({
@@ -220,10 +374,33 @@ export default function SupervisorCampaignView({
     onWorkspaceUpdated,
 }: SupervisorCampaignViewProps) {
     const isDesktop = useIsDesktop();
-    const { campaign, mySupervisor, mySupervisedTheses, uiMode } = workspace;
+    const { campaign, mySupervisor, mySupervisedTheses, incomingRequests, uiMode } = workspace;
 
     const [showQuotaModal, setShowQuotaModal] = useState(false);
-    const [quotaSavedNotice, setQuotaSavedNotice] = useState(false);
+    const [notice, setNotice] = useState<string | null>(null);
+    const [requestFilter, setRequestFilter] = useState<'pending' | 'all'>('pending');
+    const [decidingTarget, setDecidingTarget] = useState<{
+        request: CampaignSupervisionRequestItem;
+        decision: 'accept' | 'reject';
+    } | null>(null);
+
+    const pendingIncomingCount = useMemo(
+        () => incomingRequests.filter((r) => r.status === 'pending').length,
+        [incomingRequests],
+    );
+
+    const visibleIncomingRequests = useMemo(() => {
+        if (requestFilter === 'pending') {
+            return incomingRequests.filter((r) => r.status === 'pending');
+        }
+        return incomingRequests;
+    }, [incomingRequests, requestFilter]);
+
+    const canAcceptRequests =
+        campaign.status === 'supervisor_selection' &&
+        Boolean(mySupervisor?.isParticipating) &&
+        (mySupervisor?.remainingSlots === null ||
+            (mySupervisor?.remainingSlots ?? 0) > 0);
 
     const loadPercent =
         mySupervisor && mySupervisor.effectiveQuota && mySupervisor.effectiveQuota > 0
@@ -235,17 +412,20 @@ export default function SupervisorCampaignView({
               )
             : 0;
 
+    const showRequestsCard =
+        uiMode === 'supervisor_selection' || incomingRequests.length > 0;
+
     return (
         <div className="d-flex flex-column gap-4">
-            {quotaSavedNotice && (
+            {notice && (
                 <Alert
                     variant="success"
                     dismissible
-                    onClose={() => setQuotaSavedNotice(false)}
+                    onClose={() => setNotice(null)}
                     className="mb-0"
                 >
                     <i className="bi bi-check-circle-fill me-2" />
-                    Вашу квоту та примітку в кампанії оновлено.
+                    {notice}
                 </Alert>
             )}
 
@@ -260,7 +440,7 @@ export default function SupervisorCampaignView({
                                         size="sm"
                                         variant="outline-primary"
                                         onClick={() => {
-                                            setQuotaSavedNotice(false);
+                                            setNotice(null);
                                             setShowQuotaModal(true);
                                         }}
                                     >
@@ -344,9 +524,9 @@ export default function SupervisorCampaignView({
                                     </div>
                                     <div className="small text-muted">
                                         Студенти бачать ваш профіль, напрями робіт та вільну квоту в
-                                        каталозі кампанії. За потреби ви можете скоригувати свою
-                                        квоту. Черга вхідних заявок та пропозиції тем з’являться на
-                                        наступному етапі розробки.
+                                        каталозі кампанії й можуть надсилати вам заявки на
+                                        керівництво. Розглядайте вхідні заявки нижче — прийняття
+                                        заявки автоматично закріплює студента за вами.
                                     </div>
                                 </div>
                             )}
@@ -391,6 +571,170 @@ export default function SupervisorCampaignView({
                     </Card>
                 </Col>
             </Row>
+
+            {showRequestsCard && (
+                <Card className="border-0 shadow-sm">
+                    <Card.Header className="bg-white py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                        <div className="d-flex align-items-center gap-2">
+                            <h5 className="mb-0 fw-bold fs-6">Вхідні заявки студентів</h5>
+                            {pendingIncomingCount > 0 && (
+                                <Badge bg="primary">Очікують: {pendingIncomingCount}</Badge>
+                            )}
+                        </div>
+                        {incomingRequests.length > 0 && (
+                            <ButtonGroup size="sm">
+                                <Button
+                                    variant={
+                                        requestFilter === 'pending'
+                                            ? 'primary'
+                                            : 'outline-secondary'
+                                    }
+                                    onClick={() => setRequestFilter('pending')}
+                                >
+                                    Очікують ({pendingIncomingCount})
+                                </Button>
+                                <Button
+                                    variant={
+                                        requestFilter === 'all' ? 'primary' : 'outline-secondary'
+                                    }
+                                    onClick={() => setRequestFilter('all')}
+                                >
+                                    Усі ({incomingRequests.length})
+                                </Button>
+                            </ButtonGroup>
+                        )}
+                    </Card.Header>
+                    <Card.Body>
+                        {visibleIncomingRequests.length === 0 ? (
+                            <Alert
+                                variant="light"
+                                className="border mb-0 text-muted text-center py-4"
+                            >
+                                {requestFilter === 'pending' && incomingRequests.length > 0
+                                    ? 'Наразі немає заявок, які очікують розгляду. Перемкніться на «Усі», щоб переглянути історію.'
+                                    : 'У цій кампанії ще не надходило заявок від студентів.'}
+                            </Alert>
+                        ) : (
+                            <div className="d-flex flex-column gap-3">
+                                {visibleIncomingRequests.map((req) => {
+                                    const meta = SUPERVISION_REQUEST_STATUS_META[req.status];
+                                    const canDecide =
+                                        req.status === 'pending' &&
+                                        campaign.status === 'supervisor_selection';
+
+                                    return (
+                                        <div
+                                            key={req.id}
+                                            className="border rounded-3 p-3 d-flex flex-column gap-2"
+                                        >
+                                            <div className="d-flex flex-wrap align-items-start justify-content-between gap-2">
+                                                <div>
+                                                    <div className="fw-bold">
+                                                        {formatFullName(req.student)}
+                                                    </div>
+                                                    <div className="small text-muted">
+                                                        {req.student.groupName ?? 'Без групи'} ·{' '}
+                                                        {req.student.studentNumber} ·{' '}
+                                                        <a href={`mailto:${req.student.email}`}>
+                                                            {req.student.email}
+                                                        </a>
+                                                    </div>
+                                                </div>
+                                                <div className="d-flex flex-wrap align-items-center gap-2">
+                                                    <Badge bg={meta.badgeBg}>
+                                                        <i className={`bi ${meta.icon} me-1`} />
+                                                        {meta.label}
+                                                    </Badge>
+                                                    {canDecide && (
+                                                        <>
+                                                            <Button
+                                                                size="sm"
+                                                                variant="success"
+                                                                disabled={!canAcceptRequests}
+                                                                title={
+                                                                    !canAcceptRequests
+                                                                        ? 'Немає вільних місць у квоті або ви не берете участь у наборі'
+                                                                        : undefined
+                                                                }
+                                                                onClick={() => {
+                                                                    setNotice(null);
+                                                                    setDecidingTarget({
+                                                                        request: req,
+                                                                        decision: 'accept',
+                                                                    });
+                                                                }}
+                                                            >
+                                                                <i className="bi bi-check-lg me-1" />
+                                                                Прийняти
+                                                            </Button>
+                                                            <Button
+                                                                size="sm"
+                                                                variant="outline-danger"
+                                                                onClick={() => {
+                                                                    setNotice(null);
+                                                                    setDecidingTarget({
+                                                                        request: req,
+                                                                        decision: 'reject',
+                                                                    });
+                                                                }}
+                                                            >
+                                                                <i className="bi bi-x-lg me-1" />
+                                                                Відхилити
+                                                            </Button>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            {req.proposedTitleUk && (
+                                                <div className="small">
+                                                    <span className="text-muted">
+                                                        Орієнтовна тема:{' '}
+                                                    </span>
+                                                    <span className="fw-medium">
+                                                        {req.proposedTitleUk}
+                                                    </span>
+                                                </div>
+                                            )}
+
+                                            {req.motivationMessage && (
+                                                <div
+                                                    className="small text-body-secondary bg-light rounded-2 p-2"
+                                                    style={{ whiteSpace: 'pre-line' }}
+                                                >
+                                                    {req.motivationMessage}
+                                                </div>
+                                            )}
+
+                                            {req.supervisorComment && (
+                                                <div
+                                                    className="small text-muted border-start border-3 border-secondary ps-2"
+                                                    style={{ whiteSpace: 'pre-line' }}
+                                                >
+                                                    <strong>Ваш коментар:</strong>{' '}
+                                                    {req.supervisorComment}
+                                                </div>
+                                            )}
+
+                                            <div className="small text-muted d-flex flex-wrap gap-3">
+                                                <span>
+                                                    Надійшла: {formatDateTimeShort(req.createdAt)}
+                                                </span>
+                                                {req.decidedAt && (
+                                                    <span>
+                                                        Рішення:{' '}
+                                                        {formatDateTimeShort(req.decidedAt)}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </Card.Body>
+                </Card>
+            )}
 
             <Card className="border-0 shadow-sm">
                 <Card.Header className="bg-white py-3 d-flex align-items-center justify-content-between">
@@ -486,7 +830,24 @@ export default function SupervisorCampaignView({
                     onHide={() => setShowQuotaModal(false)}
                     onUpdated={(next) => {
                         onWorkspaceUpdated(next);
-                        setQuotaSavedNotice(true);
+                        setNotice('Вашу квоту та примітку в кампанії оновлено.');
+                    }}
+                />
+            )}
+
+            {decidingTarget && (
+                <DecideRequestModal
+                    campaignId={campaign.id}
+                    request={decidingTarget.request}
+                    decision={decidingTarget.decision}
+                    onHide={() => setDecidingTarget(null)}
+                    onDecided={(next) => {
+                        onWorkspaceUpdated(next);
+                        setNotice(
+                            decidingTarget.decision === 'accept'
+                                ? `Заявку студента ${formatFullName(decidingTarget.request.student)} прийнято. Студента закріплено за вами.`
+                                : `Заявку студента ${formatFullName(decidingTarget.request.student)} відхилено.`,
+                        );
                     }}
                 />
             )}

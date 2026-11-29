@@ -258,7 +258,7 @@ describe('CampaignsService', () => {
           { groupId: 301, departmentId: 20 },
           { groupId: 302, departmentId: 21 },
         ],
-        // hydrateCampaignListItems (6 parallel selects)
+        // hydrateCampaignListItems (7 parallel selects)
         [
           { campaignId: 501, groupId: 301 },
           { campaignId: 502, groupId: 302 },
@@ -268,6 +268,7 @@ describe('CampaignsService', () => {
         [], // theses
         [], // students
         [], // supervisors
+        [], // supervision requests
       );
       dbMock.mocks.enqueueInsert([createdIst], [createdIpi]);
 
@@ -325,7 +326,7 @@ describe('CampaignsService', () => {
       dbMock.mocks.enqueueSelect(
         [makeCampaignRow({ status: 'supervisor_selection' })],
         sampleUnits,
-        // 5 parallel workspace queries:
+        // 6 parallel workspace queries:
         [
           {
             groupId: 301,
@@ -348,6 +349,9 @@ describe('CampaignsService', () => {
             academicDegree: 'к.т.н.',
             academicTitle: 'доцент',
             position: 'Доцент',
+            publicationsCount: 10,
+            priorSupervisedCount: 4,
+            researchInterests: null,
             orgUnitId: 20,
             email: 'sup@kpi.ua',
             firstName: 'Іван',
@@ -357,6 +361,7 @@ describe('CampaignsService', () => {
             passwordHash: 'hash',
           },
         ],
+        [], // supervision requests
         // relevantStudentsRows:
         [
           {
@@ -387,6 +392,7 @@ describe('CampaignsService', () => {
       });
       // Студент не отримує список інших учасників
       expect(ws.participants).toEqual([]);
+      expect(ws.myRequests).toEqual([]);
     });
 
     it('автоматично перемикає студента на student_work_in_progress, щойно за ним закріплено керівника (навіть під час supervisor_selection)', async () => {
@@ -430,6 +436,9 @@ describe('CampaignsService', () => {
             academicDegree: 'к.т.н.',
             academicTitle: 'доцент',
             position: 'Доцент',
+            publicationsCount: 0,
+            priorSupervisedCount: 0,
+            researchInterests: null,
             orgUnitId: 20,
             email: 'sup@kpi.ua',
             firstName: 'Іван',
@@ -439,6 +448,7 @@ describe('CampaignsService', () => {
             passwordHash: 'hash',
           },
         ],
+        [], // supervision requests
         [
           {
             userId: 100,
@@ -491,6 +501,7 @@ describe('CampaignsService', () => {
         [],
         [],
         [],
+        [], // supervision requests
         [
           {
             userId: 100,
@@ -520,6 +531,9 @@ describe('CampaignsService', () => {
       academicDegree: 'к.т.н.',
       academicTitle: 'доцент',
       position: 'Доцент',
+      publicationsCount: 0,
+      priorSupervisedCount: 0,
+      researchInterests: null,
       orgUnitId: 20,
       email: 'sup@kpi.ua',
       firstName: 'Іван',
@@ -546,6 +560,7 @@ describe('CampaignsService', () => {
         [], // supervisor overrides
         [], // theses
         [sampleSupervisorRow],
+        [], // supervision requests
         // 3. getWorkspace (після оновлення)
         [campaign],
         sampleUnits,
@@ -562,6 +577,7 @@ describe('CampaignsService', () => {
         ],
         [],
         [sampleSupervisorRow],
+        [], // supervision requests
       );
 
       const ws = await service.updateMyQuota(200, 500, {
@@ -608,6 +624,7 @@ describe('CampaignsService', () => {
         ],
         [],
         [sampleSupervisorRow],
+        [], // supervision requests
         [campaign],
         sampleUnits,
         [],
@@ -623,6 +640,7 @@ describe('CampaignsService', () => {
         ],
         [],
         [sampleSupervisorRow],
+        [], // supervision requests
       );
 
       const ws = await service.updateMyQuota(200, 500, {
@@ -697,6 +715,7 @@ describe('CampaignsService', () => {
         [],
         assignedTheses,
         [sampleSupervisorRow],
+        [], // supervision requests
         // relevantStudentsRows (через extraStudentIds з theses)
         [],
       );
@@ -745,6 +764,7 @@ describe('CampaignsService', () => {
           },
         ],
         [sampleSupervisorRow],
+        [], // supervision requests
         [],
       );
 
@@ -769,6 +789,18 @@ describe('CampaignsService', () => {
       dbMock.mocks.enqueueSelect(
         [makeCampaignRow({ status: 'draft' })],
         [{ total: 2 }],
+        [{ total: 0 }],
+      );
+
+      await expect(service.remove(1, 500)).rejects.toThrow(ConflictException);
+      expect(dbMock.mocks.delete).not.toHaveBeenCalled();
+    });
+
+    it('забороняє видаляти draft-кампанію, якщо в ній вже є заявки студентів', async () => {
+      dbMock.mocks.enqueueSelect(
+        [makeCampaignRow({ status: 'draft' })],
+        [{ total: 0 }],
+        [{ total: 1 }],
       );
 
       await expect(service.remove(1, 500)).rejects.toThrow(ConflictException);
@@ -778,6 +810,7 @@ describe('CampaignsService', () => {
     it('видаляє порожню draft-кампанію', async () => {
       dbMock.mocks.enqueueSelect(
         [makeCampaignRow({ status: 'draft' })],
+        [{ total: 0 }],
         [{ total: 0 }],
       );
 

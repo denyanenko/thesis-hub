@@ -38,7 +38,8 @@
     "seed:dev:programs": "nest build && node dist/database/seed-dev-programs.js",
     "seed:dev:groups": "nest build && node dist/database/seed-dev-groups.js",
     "seed:dev:students": "nest build && node dist/database/seed-dev-students.js",
-    "seed:dev:all": "nest build && node dist/database/seed-dev-programs.js && node dist/database/seed-dev-groups.js && node dist/database/seed-dev-admins.js && node dist/database/seed-dev-supervisors.js && node dist/database/seed-dev-students.js",
+    "seed:dev:analytics": "nest build && node dist/database/seed-dev-analytics.js",
+    "seed:dev:all": "nest build && node dist/database/seed-dev-programs.js && node dist/database/seed-dev-groups.js && node dist/database/seed-dev-admins.js && node dist/database/seed-dev-supervisors.js && node dist/database/seed-dev-students.js && node dist/database/seed-dev-analytics.js",
     "seed:dev:cleanup": "nest build && node dist/database/seed-dev-cleanup.js"
   },
   "dependencies": {
@@ -48,7 +49,7 @@
     "@nestjs/jwt": "^12.0.2",
     "@nestjs/passport": "^12.0.0",
     "@nestjs/platform-express": "^12.1.2",
-    "@nestjs/swagger": "^12.0.2",
+    "@nestjs/swagger": "^12.1.2",
     "@nestjs/throttler": "^6.8.0",
     "argon2": "^0.45.1",
     "class-transformer": "^0.5.1",

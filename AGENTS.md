@@ -14,7 +14,7 @@ thesis-hub/
 ├── server/                         # Backend: NestJS 12 + Drizzle ORM + PostgreSQL
 │   ├── src/
 │   │   ├── auth/                   # JWT у HttpOnly cookies, refresh rotation, RBAC (@Auth, @Roles)
-│   │   ├── campaigns/              # Кампанії кваліфікаційних робіт (життєвий цикл, підключення груп, квоти керівників, призначення робіт, динамічний workspace)
+│   │   ├── campaigns/              # Кампанії кваліфікаційних робіт (життєвий цикл, групи, квоти, заявки на керівництво, призначення робіт, аналітика, TOPSIS, анонімні відгуки)
 │   │   ├── config/                 # Валідація .env (AppConfigService, API_PREFIX = 'api')
 │   │   ├── database/               # Drizzle schema.ts, relations.ts, migrate.ts, check-schema.ts, сіди
 │   │   ├── educational-programs/   # Освітні програми (CRUD, scope кафедр, заміна/перейменування)
@@ -22,7 +22,8 @@ thesis-hub/
 │   │   ├── invitations/            # Запрошення користувачів (одиночні та масові, .xlsx/.csv шаблони й імпорт, активація акаунтів)
 │   │   ├── mail/                   # Nodemailer + шаблони листів
 │   │   ├── org-units/              # Дерево оргструктури, OrgScopeService, правила ієрархії
-│   │   ├── profile/                # Профіль поточного користувача
+│   │   ├── profile/                # Профіль поточного користувача та аналітичні поля наукового керівника
+│   │   ├── review-criteria/        # Загальноуніверситетський довідник критеріїв оцінювання керівників (керується супер-адміном)
 │   │   ├── specialties/            # Довідник спеціальностей (CRUD, перекодування/заміна, правонаступництво)
 │   │   └── users/                  # Керування існуючими користувачами (студенти, керівники, адміни; фільтри, редагування, активація/деактивація, безпечне видалення)
 │   └── seed-output/                # Згенеровані dev-облікові дані (.gitignore — ніколи не комітити)
@@ -32,7 +33,8 @@ thesis-hub/
 │       ├── auth/                   # ProtectedRoute, useAuth, useProfile
 │       ├── components/             # Спільні та доменні компоненти
 │       ├── hooks/                  # Спільні хуки (useDebouncedSearch, useProgressiveList, useMediaQuery/useIsDesktop)
-│       └── pages/                  # Сторінки маршрутів
+│       ├── pages/                  # Сторінки маршрутів
+│       └── utils/                  # Чисті клієнтські утиліти (зокрема двофазний TOPSIS у topsis.ts)
 └── docker-compose.yml              # PostgreSQL
 ```
 
@@ -50,7 +52,7 @@ thesis-hub/
     - `pnpm build` — `nest build`;
     - `pnpm test` — `vitest run` (`pnpm test:e2e` для e2e);
     - `pnpm db:migrate` / `pnpm db:migrate:status` / `pnpm db:migrate:baseline` / `pnpm db:check` / `pnpm db:migrate:check`;
-    - `pnpm seed` (супер-адмін), `pnpm seed:kpi` (структура КПІ), `pnpm seed:specialties` (класифікатор спеціальностей МОН 2024), `pnpm seed:dev:admins`, `pnpm seed:dev:supervisors`, `pnpm seed:dev:users` (адміни + керівники + студенти), `pnpm seed:dev:programs`, `pnpm seed:dev:groups`, `pnpm seed:dev:students`, `pnpm seed:dev:all` (усі dev-сіди по порядку), `pnpm seed:dev:cleanup`.
+    - `pnpm seed` (супер-адмін), `pnpm seed:kpi` (структура КПІ), `pnpm seed:specialties` (класифікатор спеціальностей МОН 2024), `pnpm seed:dev:admins`, `pnpm seed:dev:supervisors`, `pnpm seed:dev:users` (адміни + керівники + студенти), `pnpm seed:dev:programs`, `pnpm seed:dev:groups`, `pnpm seed:dev:students`, `pnpm seed:dev:analytics` (аналітика керівників, анонімні відгуки та історичні захисти), `pnpm seed:dev:all` (усі dev-сіди по порядку), `pnpm seed:dev:cleanup`.
   - `frontend/`:
     - `pnpm dev` — Vite dev-сервер;
     - `pnpm lint` — `eslint .`;
