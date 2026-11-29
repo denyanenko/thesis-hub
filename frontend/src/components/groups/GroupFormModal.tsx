@@ -16,6 +16,9 @@ import {
     type GroupItem,
     type GroupProgramRef,
 } from '../../api/groups';
+import SearchableTargetSelect, {
+    type SelectOptionItem,
+} from '../invitations/SearchableTargetSelect';
 
 interface GroupFormModalProps {
     show: boolean;
@@ -27,19 +30,6 @@ interface GroupFormModalProps {
     defaultProgramId?: number | null;
     onHide: () => void;
     onSaved: (message: string) => Promise<void>;
-}
-
-function groupDepartmentsByParent(departments: ProgramDepartmentRef[]) {
-    const map = new Map<string, ProgramDepartmentRef[]>();
-    for (const dept of departments) {
-        const groupLabel = dept.parentShortName
-            ? `${dept.parentShortName} — ${dept.parentName ?? ''}`
-            : (dept.parentName ?? 'Інші підрозділи');
-        const list = map.get(groupLabel) ?? [];
-        list.push(dept);
-        map.set(groupLabel, list);
-    }
-    return [...map.entries()];
 }
 
 export default function GroupFormModal({
@@ -126,7 +116,6 @@ export default function GroupFormModal({
     ]);
 
     const [departmentFilter, setDepartmentFilter] = useState<number | 'ALL'>(initialDepartmentId);
-    const [programSearch, setProgramSearch] = useState('');
     const [educationalProgramId, setEducationalProgramId] = useState<number | ''>(
         initialProgramId,
     );
@@ -141,32 +130,56 @@ export default function GroupFormModal({
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const departmentGroups = useMemo(
-        () => groupDepartmentsByParent(selectableDepartments),
-        [selectableDepartments],
-    );
+    const departmentSelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const dept of selectableDepartments) {
+            const parentPrefix = dept.parentShortName
+                ? `[${dept.parentShortName}] `
+                : dept.parentName
+                  ? `[${dept.parentName}] `
+                  : '';
+            const label = `${parentPrefix}${dept.shortName ? `${dept.shortName} — ` : ''}${dept.name}`;
+            const val = String(dept.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${dept.shortName ?? ''} ${dept.name} ${dept.parentShortName ?? ''} ${dept.parentName ?? ''}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [selectableDepartments]);
 
-    const filteredPrograms = useMemo(() => {
-        const q = programSearch.trim().toLowerCase();
-        return selectablePrograms.filter((p) => {
-            if (p.id === educationalProgramId) return true;
-            if (departmentFilter !== 'ALL' && p.department.id !== departmentFilter) {
-                return false;
+    const programSelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const p of selectablePrograms) {
+            if (
+                departmentFilter !== 'ALL' &&
+                p.department.id !== departmentFilter &&
+                p.id !== educationalProgramId
+            ) {
+                continue;
             }
-            if (!q) return true;
-            const haystack = [
-                p.name,
-                p.specialty.code,
-                p.specialty.name,
-                p.department.name,
-                p.department.shortName ?? '',
-                DEGREE_LEVEL_SHORT_LABELS[p.degreeLevel],
-            ]
-                .join(' ')
-                .toLowerCase();
-            return haystack.includes(q);
-        });
-    }, [selectablePrograms, departmentFilter, programSearch, educationalProgramId]);
+            const degreeShort = DEGREE_LEVEL_SHORT_LABELS[p.degreeLevel];
+            const deptSuffix =
+                departmentFilter === 'ALL' && p.department.shortName
+                    ? ` (${p.department.shortName})`
+                    : '';
+            const label = `[${p.specialty.code} · ${degreeShort}] ${p.name}${deptSuffix}${
+                !p.isActive ? ' (неактивна)' : ''
+            }`;
+            const val = String(p.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${p.name} ${p.specialty.code} ${p.specialty.name} ${p.department.name} ${p.department.shortName ?? ''} ${degreeShort}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [selectablePrograms, departmentFilter, educationalProgramId]);
 
     const isChangingProgramWithStudents =
         mode === 'edit' &&
@@ -175,7 +188,7 @@ export default function GroupFormModal({
         educationalProgramId !== editingGroup.educationalProgramId;
 
     const handleDepartmentChange = (value: string) => {
-        const nextDept: number | 'ALL' = value === 'ALL' ? 'ALL' : Number(value);
+        const nextDept: number | 'ALL' = value === '' ? 'ALL' : Number(value);
         setDepartmentFilter(nextDept);
         if (
             nextDept !== 'ALL' &&
@@ -244,7 +257,13 @@ export default function GroupFormModal({
     };
 
     return (
-        <Modal show={show} onHide={submitting ? undefined : onHide} centered size="lg">
+        <Modal
+            show={show}
+            onHide={submitting ? undefined : onHide}
+            centered
+            size="lg"
+            enforceFocus={false}
+        >
             <Modal.Header closeButton={!submitting}>
                 <Modal.Title className="h5">
                     {mode === 'create'
@@ -272,69 +291,47 @@ export default function GroupFormModal({
                     {selectableDepartments.length > 1 && (
                         <Form.Group className="mb-3" controlId="group-department-filter">
                             <Form.Label>Кафедра (для швидкого вибору ОП)</Form.Label>
-                            <Form.Select
-                                value={departmentFilter === 'ALL' ? 'ALL' : String(departmentFilter)}
-                                onChange={(e) => handleDepartmentChange(e.target.value)}
+                            <SearchableTargetSelect
+                                id="group-department-filter"
+                                size="md"
+                                alwaysShowSearch
+                                allowClear
+                                clearLabel={`Усі доступні кафедри (${selectableDepartments.length})`}
+                                options={departmentSelectData.options}
+                                optionLabels={departmentSelectData.labels}
+                                value={
+                                    departmentFilter === 'ALL' ? '' : String(departmentFilter)
+                                }
+                                placeholder={`Усі доступні кафедри (${selectableDepartments.length})`}
+                                searchPlaceholder="Пошук кафедри за назвою, абревіатурою або факультетом…"
+                                ariaLabel="Кафедра"
                                 disabled={submitting}
-                            >
-                                <option value="ALL">
-                                    Усі доступні кафедри ({selectableDepartments.length})
-                                </option>
-                                {departmentGroups.length === 1
-                                    ? departmentGroups[0][1].map((dept) => (
-                                          <option key={dept.id} value={dept.id}>
-                                              {dept.shortName ? `${dept.shortName} — ` : ''}
-                                              {dept.name}
-                                          </option>
-                                      ))
-                                    : departmentGroups.map(([groupLabel, depts]) => (
-                                          <optgroup key={groupLabel} label={groupLabel}>
-                                              {depts.map((dept) => (
-                                                  <option key={dept.id} value={dept.id}>
-                                                      {dept.shortName ? `${dept.shortName} — ` : ''}
-                                                      {dept.name}
-                                                  </option>
-                                              ))}
-                                          </optgroup>
-                                      ))}
-                            </Form.Select>
+                                onChange={handleDepartmentChange}
+                            />
                         </Form.Group>
                     )}
 
                     <Form.Group className="mb-3" controlId="group-program">
                         <Form.Label>Освітня програма</Form.Label>
-                        {selectablePrograms.length > 8 && (
-                            <Form.Control
-                                type="search"
-                                size="sm"
-                                className="mb-2"
-                                placeholder="Швидкий фільтр ОП за назвою, спеціальністю або рівнем…"
-                                value={programSearch}
-                                onChange={(e) => setProgramSearch(e.target.value)}
-                                disabled={submitting}
-                            />
-                        )}
-                        <Form.Select
-                            value={educationalProgramId}
-                            onChange={(e) =>
-                                setEducationalProgramId(
-                                    e.target.value ? Number(e.target.value) : '',
-                                )
+                        <SearchableTargetSelect
+                            id="group-program"
+                            size="md"
+                            alwaysShowSearch
+                            options={programSelectData.options}
+                            optionLabels={programSelectData.labels}
+                            value={
+                                educationalProgramId === ''
+                                    ? ''
+                                    : String(educationalProgramId)
                             }
+                            placeholder="— Оберіть освітню програму —"
+                            searchPlaceholder="Пошук ОП за назвою, кодом спеціальності, рівнем або кафедрою…"
+                            ariaLabel="Освітня програма"
                             disabled={submitting || selectablePrograms.length === 0}
-                        >
-                            <option value="">— Оберіть освітню програму —</option>
-                            {filteredPrograms.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                    [{p.specialty.code} · {DEGREE_LEVEL_SHORT_LABELS[p.degreeLevel]}
-                                    ] {p.name}
-                                    {departmentFilter === 'ALL' && p.department.shortName
-                                        ? ` (${p.department.shortName})`
-                                        : ''}
-                                    {!p.isActive ? ' (неактивна)' : ''}
-                                </option>
-                            ))}
-                        </Form.Select>
+                            onChange={(val) =>
+                                setEducationalProgramId(val ? Number(val) : '')
+                            }
+                        />
                         {selectablePrograms.length === 0 && (
                             <Form.Text className="text-danger">
                                 У вашій зоні відповідальності немає жодної активної освітньої

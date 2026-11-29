@@ -17,10 +17,15 @@ export interface SelectOptionItem {
 }
 
 interface SearchableTargetSelectProps {
+    id?: string;
     options: readonly SelectOptionItem[];
     optionLabels: ReadonlyMap<string, string>;
     value: string;
     placeholder: string;
+    searchPlaceholder?: string;
+    alwaysShowSearch?: boolean;
+    size?: 'sm' | 'md';
+    isInvalid?: boolean;
     isUnmatched?: boolean;
     allowClear?: boolean;
     clearLabel?: string;
@@ -84,10 +89,15 @@ function computeDropdownCoords(anchor: HTMLElement): DropdownCoords {
  * а при відкритті показує портальне меню з миттєвим пошуком та клавіатурною навігацією.
  */
 function SearchableTargetSelectComponent({
+    id,
     options,
     optionLabels,
     value,
     placeholder,
+    searchPlaceholder = 'Пошук за назвою…',
+    alwaysShowSearch = false,
+    size = 'sm',
+    isInvalid = false,
     isUnmatched = false,
     allowClear = false,
     clearLabel,
@@ -108,7 +118,7 @@ function SearchableTargetSelectComponent({
     const searchInputRef = useRef<HTMLInputElement | null>(null);
     const shouldScrollActiveRef = useRef(false);
 
-    const showSearch = options.length > SEARCH_THRESHOLD;
+    const showSearch = alwaysShowSearch || options.length > SEARCH_THRESHOLD;
 
     const filteredOptions = useMemo(() => {
         if (!open) return [];
@@ -283,7 +293,8 @@ function SearchableTargetSelectComponent({
 
     const triggerClasses = [
         'form-select',
-        'form-select-sm',
+        size === 'sm' ? 'form-select-sm' : '',
+        isInvalid ? 'is-invalid' : '',
         'text-start',
         'text-truncate',
         'searchable-select-trigger',
@@ -297,6 +308,7 @@ function SearchableTargetSelectComponent({
         <>
             <button
                 ref={triggerRef}
+                id={id}
                 type="button"
                 className={triggerClasses}
                 style={style}
@@ -339,7 +351,7 @@ function SearchableTargetSelectComponent({
                                     ref={searchInputRef}
                                     size="sm"
                                     type="search"
-                                    placeholder="Пошук за назвою…"
+                                    placeholder={searchPlaceholder}
                                     value={query}
                                     onChange={(e) => {
                                         shouldScrollActiveRef.current = true;

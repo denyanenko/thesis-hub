@@ -14,6 +14,9 @@ import {
     type ProgramDepartmentRef,
     type ProgramSpecialtyRef,
 } from '../../api/educationalPrograms';
+import SearchableTargetSelect, {
+    type SelectOptionItem,
+} from '../invitations/SearchableTargetSelect';
 
 interface EducationalProgramFormModalProps {
     show: boolean;
@@ -25,19 +28,6 @@ interface EducationalProgramFormModalProps {
     defaultSpecialtyId?: number | null;
     onHide: () => void;
     onSaved: (message: string) => Promise<void>;
-}
-
-function groupDepartmentsByParent(departments: ProgramDepartmentRef[]) {
-    const map = new Map<string, ProgramDepartmentRef[]>();
-    for (const dept of departments) {
-        const groupLabel = dept.parentShortName
-            ? `${dept.parentShortName} — ${dept.parentName ?? ''}`
-            : (dept.parentName ?? 'Інші підрозділи');
-        const list = map.get(groupLabel) ?? [];
-        list.push(dept);
-        map.set(groupLabel, list);
-    }
-    return [...map.entries()];
 }
 
 export default function EducationalProgramFormModal({
@@ -98,7 +88,6 @@ export default function EducationalProgramFormModal({
         }
         return '';
     });
-    const [specialtySearch, setSpecialtySearch] = useState('');
     const [degreeLevel, setDegreeLevel] = useState<DegreeLevel>(
         mode === 'edit' && editingProgram ? editingProgram.degreeLevel : 'bachelor',
     );
@@ -108,21 +97,44 @@ export default function EducationalProgramFormModal({
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const departmentGroups = useMemo(
-        () => groupDepartmentsByParent(selectableDepartments),
-        [selectableDepartments],
-    );
+    const departmentSelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const dept of selectableDepartments) {
+            const parentPrefix = dept.parentShortName
+                ? `[${dept.parentShortName}] `
+                : dept.parentName
+                  ? `[${dept.parentName}] `
+                  : '';
+            const label = `${parentPrefix}${dept.shortName ? `${dept.shortName} — ` : ''}${dept.name}${
+                !dept.isActive ? ' (неактивна)' : ''
+            }`;
+            const val = String(dept.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${dept.shortName ?? ''} ${dept.name} ${dept.parentShortName ?? ''} ${dept.parentName ?? ''}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [selectableDepartments]);
 
-    const filteredSpecialties = useMemo(() => {
-        const q = specialtySearch.trim().toLowerCase();
-        if (!q) return selectableSpecialties;
-        return selectableSpecialties.filter(
-            (s) =>
-                s.id === specialtyId ||
-                s.code.toLowerCase().includes(q) ||
-                s.name.toLowerCase().includes(q),
-        );
-    }, [selectableSpecialties, specialtySearch, specialtyId]);
+    const specialtySelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const s of selectableSpecialties) {
+            const label = `${s.code} — ${s.name}${!s.isActive ? ' (неактивна)' : ''}`;
+            const val = String(s.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${s.code} ${s.name}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [selectableSpecialties]);
 
     const isSubstantialChangeWithGroups =
         mode === 'edit' &&
@@ -187,7 +199,13 @@ export default function EducationalProgramFormModal({
     };
 
     return (
-        <Modal show={show} onHide={submitting ? undefined : onHide} centered size="lg">
+        <Modal
+            show={show}
+            onHide={submitting ? undefined : onHide}
+            centered
+            size="lg"
+            enforceFocus={false}
+        >
             <Modal.Header closeButton={!submitting}>
                 <Modal.Title className="h5">
                     {mode === 'create'
@@ -224,34 +242,19 @@ export default function EducationalProgramFormModal({
 
                     <Form.Group className="mb-3" controlId="edu-program-department">
                         <Form.Label>Випускова кафедра</Form.Label>
-                        <Form.Select
-                            value={orgUnitId}
-                            onChange={(e) =>
-                                setOrgUnitId(e.target.value ? Number(e.target.value) : '')
-                            }
+                        <SearchableTargetSelect
+                            id="edu-program-department"
+                            size="md"
+                            alwaysShowSearch
+                            options={departmentSelectData.options}
+                            optionLabels={departmentSelectData.labels}
+                            value={orgUnitId === '' ? '' : String(orgUnitId)}
+                            placeholder="— Оберіть кафедру —"
+                            searchPlaceholder="Пошук кафедри за назвою, абревіатурою або факультетом…"
+                            ariaLabel="Випускова кафедра"
                             disabled={submitting || selectableDepartments.length === 0}
-                        >
-                            <option value="">— Оберіть кафедру —</option>
-                            {departmentGroups.length === 1
-                                ? departmentGroups[0][1].map((dept) => (
-                                      <option key={dept.id} value={dept.id}>
-                                          {dept.shortName ? `${dept.shortName} — ` : ''}
-                                          {dept.name}
-                                          {!dept.isActive ? ' (неактивна)' : ''}
-                                      </option>
-                                  ))
-                                : departmentGroups.map(([groupLabel, depts]) => (
-                                      <optgroup key={groupLabel} label={groupLabel}>
-                                          {depts.map((dept) => (
-                                              <option key={dept.id} value={dept.id}>
-                                                  {dept.shortName ? `${dept.shortName} — ` : ''}
-                                                  {dept.name}
-                                                  {!dept.isActive ? ' (неактивна)' : ''}
-                                              </option>
-                                          ))}
-                                      </optgroup>
-                                  ))}
-                        </Form.Select>
+                            onChange={(val) => setOrgUnitId(val ? Number(val) : '')}
+                        />
                         {selectableDepartments.length === 0 && (
                             <Form.Text className="text-danger">
                                 У вашій зоні відповідальності немає жодної активної кафедри.
@@ -261,32 +264,19 @@ export default function EducationalProgramFormModal({
 
                     <Form.Group className="mb-3" controlId="edu-program-specialty">
                         <Form.Label>Спеціальність</Form.Label>
-                        <Form.Control
-                            type="search"
-                            size="sm"
-                            className="mb-2"
-                            placeholder="Швидкий пошук спеціальності за кодом або назвою…"
-                            value={specialtySearch}
-                            onChange={(e) => setSpecialtySearch(e.target.value)}
-                            disabled={submitting}
-                        />
-                        <Form.Select
-                            value={specialtyId}
-                            onChange={(e) =>
-                                setSpecialtyId(e.target.value ? Number(e.target.value) : '')
-                            }
+                        <SearchableTargetSelect
+                            id="edu-program-specialty"
+                            size="md"
+                            alwaysShowSearch
+                            options={specialtySelectData.options}
+                            optionLabels={specialtySelectData.labels}
+                            value={specialtyId === '' ? '' : String(specialtyId)}
+                            placeholder={`— Оберіть активну спеціальність (${selectableSpecialties.length}) —`}
+                            searchPlaceholder="Пошук спеціальності за кодом або назвою…"
+                            ariaLabel="Спеціальність"
                             disabled={submitting || selectableSpecialties.length === 0}
-                        >
-                            <option value="">
-                                — Оберіть активну спеціальність ({filteredSpecialties.length}) —
-                            </option>
-                            {filteredSpecialties.map((s) => (
-                                <option key={s.id} value={s.id}>
-                                    {s.code} — {s.name}
-                                    {!s.isActive ? ' (неактивна)' : ''}
-                                </option>
-                            ))}
-                        </Form.Select>
+                            onChange={(val) => setSpecialtyId(val ? Number(val) : '')}
+                        />
                     </Form.Group>
 
                     <Form.Group className="mb-3" controlId="edu-program-degree">

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useMemo, useState } from 'react';
+import { Controller, useForm } from 'react-hook-form';
 import Alert from 'react-bootstrap/Alert';
 import Button from 'react-bootstrap/Button';
 import ButtonGroup from 'react-bootstrap/ButtonGroup';
@@ -20,6 +20,9 @@ import {
     SUPERADMIN_LABEL,
     USER_ROLE_LABELS,
 } from './invitationLabels';
+import SearchableTargetSelect, {
+    type SelectOptionItem,
+} from './SearchableTargetSelect';
 
 interface SingleInvitationModalProps {
     show: boolean;
@@ -88,6 +91,7 @@ export default function SingleInvitationModal({
     const [serverError, setServerError] = useState<string | null>(null);
 
     const {
+        control,
         register,
         handleSubmit,
         reset,
@@ -107,6 +111,63 @@ export default function SingleInvitationModal({
             academicTitle: '',
         },
     });
+
+    const groupSelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const g of catalog?.groups ?? []) {
+            const degreeLabel = DEGREE_LEVEL_LABELS[g.degreeLevel];
+            const label = `${g.name} — ${g.educationalProgramName} (${degreeLabel})`;
+            const val = String(g.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${g.name} ${g.educationalProgramName} ${degreeLabel} ${g.departmentName} ${g.departmentShortName ?? ''} ${g.orgPath}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [catalog]);
+
+    const departmentSelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const d of catalog?.departments ?? []) {
+            const label = `${d.name}${d.shortName ? ` (${d.shortName})` : ''} — ${d.orgPath}`;
+            const val = String(d.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${d.name} ${d.shortName ?? ''} ${d.orgPath}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [catalog]);
+
+    const adminUnitSelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        if (catalog?.isSuperAdmin) {
+            options.push({
+                value: '__superadmin__',
+                label: SUPERADMIN_LABEL,
+                searchText: `${SUPERADMIN_LABEL} superadmin університет головний адміністратор`.toLowerCase(),
+            });
+            labels.set('__superadmin__', SUPERADMIN_LABEL);
+        }
+        for (const u of catalog?.orgUnits ?? []) {
+            const label = `${u.orgPath} — ${u.name}`;
+            const val = String(u.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${u.orgPath} ${u.name} ${u.shortName ?? ''}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [catalog]);
 
     const handleModalEnter = () => {
         setRole(defaultRole);
@@ -176,11 +237,6 @@ export default function SingleInvitationModal({
         }
     };
 
-    const singleStudentGroup = (catalog?.groups.length ?? 0) === 1;
-    const singleSupervisorDept = (catalog?.departments.length ?? 0) === 1;
-    const singleAdminUnit =
-        !catalog?.isSuperAdmin && (catalog?.orgUnits.length ?? 0) === 1;
-
     return (
         <Modal
             show={show}
@@ -188,6 +244,7 @@ export default function SingleInvitationModal({
             onEnter={handleModalEnter}
             size="lg"
             centered
+            enforceFocus={false}
         >
             <Modal.Header closeButton>
                 <Modal.Title className="h5">
@@ -350,39 +407,37 @@ export default function SingleInvitationModal({
                                                 *
                                             </span>
                                         </Form.Label>
-                                        <Form.Select
-                                            isInvalid={!!errors.groupId}
-                                            {...register('groupId', {
+                                        <Controller
+                                            control={control}
+                                            name="groupId"
+                                            rules={{
                                                 validate: (v) =>
                                                     role !== 'student' ||
                                                     v.length > 0 ||
                                                     'Оберіть академічну групу',
-                                            })}
-                                        >
-                                            {!singleStudentGroup && (
-                                                <option value="">
-                                                    — Оберіть групу —
-                                                </option>
+                                            }}
+                                            render={({ field }) => (
+                                                <SearchableTargetSelect
+                                                    id="single-invite-group"
+                                                    size="md"
+                                                    alwaysShowSearch
+                                                    isInvalid={!!errors.groupId}
+                                                    disabled={isSubmitting}
+                                                    options={groupSelectData.options}
+                                                    optionLabels={groupSelectData.labels}
+                                                    value={field.value}
+                                                    placeholder="— Оберіть групу —"
+                                                    searchPlaceholder="Пошук групи за шифром, ОП або кафедрою…"
+                                                    ariaLabel="Академічна група"
+                                                    onChange={field.onChange}
+                                                />
                                             )}
-                                            {catalog?.groups.map((g) => (
-                                                <option
-                                                    key={g.id}
-                                                    value={String(g.id)}
-                                                >
-                                                    {g.name} —{' '}
-                                                    {g.educationalProgramName} (
-                                                    {
-                                                        DEGREE_LEVEL_LABELS[
-                                                            g.degreeLevel
-                                                        ]
-                                                    }
-                                                    )
-                                                </option>
-                                            ))}
-                                        </Form.Select>
-                                        <Form.Control.Feedback type="invalid">
-                                            {errors.groupId?.message}
-                                        </Form.Control.Feedback>
+                                        />
+                                        {errors.groupId && (
+                                            <div className="invalid-feedback d-block">
+                                                {errors.groupId.message}
+                                            </div>
+                                        )}
                                     </Form.Group>
                                 </Col>
                             </>
@@ -398,38 +453,38 @@ export default function SingleInvitationModal({
                                                 *
                                             </span>
                                         </Form.Label>
-                                        <Form.Select
-                                            isInvalid={!!errors.orgUnitId}
-                                            {...register('orgUnitId', {
+                                        <Controller
+                                            control={control}
+                                            name="orgUnitId"
+                                            rules={{
                                                 validate: (v) =>
                                                     role !== 'supervisor' ||
                                                     (v.length > 0 &&
-                                                        v !==
-                                                            '__superadmin__') ||
+                                                        v !== '__superadmin__') ||
                                                     'Оберіть кафедру',
-                                            })}
-                                        >
-                                            {!singleSupervisorDept && (
-                                                <option value="">
-                                                    — Оберіть кафедру —
-                                                </option>
+                                            }}
+                                            render={({ field }) => (
+                                                <SearchableTargetSelect
+                                                    id="single-invite-department"
+                                                    size="md"
+                                                    alwaysShowSearch
+                                                    isInvalid={!!errors.orgUnitId}
+                                                    disabled={isSubmitting}
+                                                    options={departmentSelectData.options}
+                                                    optionLabels={departmentSelectData.labels}
+                                                    value={field.value}
+                                                    placeholder="— Оберіть кафедру —"
+                                                    searchPlaceholder="Пошук кафедри за назвою, абревіатурою або факультетом…"
+                                                    ariaLabel="Кафедра"
+                                                    onChange={field.onChange}
+                                                />
                                             )}
-                                            {catalog?.departments.map((d) => (
-                                                <option
-                                                    key={d.id}
-                                                    value={String(d.id)}
-                                                >
-                                                    {d.name}
-                                                    {d.shortName
-                                                        ? ` (${d.shortName})`
-                                                        : ''}{' '}
-                                                    — {d.orgPath}
-                                                </option>
-                                            ))}
-                                        </Form.Select>
-                                        <Form.Control.Feedback type="invalid">
-                                            {errors.orgUnitId?.message}
-                                        </Form.Control.Feedback>
+                                        />
+                                        {errors.orgUnitId && (
+                                            <div className="invalid-feedback d-block">
+                                                {errors.orgUnitId.message}
+                                            </div>
+                                        )}
                                     </Form.Group>
                                 </Col>
 
@@ -479,9 +534,10 @@ export default function SingleInvitationModal({
                                                 </span>
                                             )}
                                         </Form.Label>
-                                        <Form.Select
-                                            isInvalid={!!errors.orgUnitId}
-                                            {...register('orgUnitId', {
+                                        <Controller
+                                            control={control}
+                                            name="orgUnitId"
+                                            rules={{
                                                 validate: (v) => {
                                                     if (role !== 'admin') {
                                                         return true;
@@ -496,29 +552,29 @@ export default function SingleInvitationModal({
                                                         'Оберіть підрозділ'
                                                     );
                                                 },
-                                            })}
-                                        >
-                                            {catalog?.isSuperAdmin ? (
-                                                <option value="__superadmin__">
-                                                    {SUPERADMIN_LABEL}
-                                                </option>
-                                            ) : !singleAdminUnit ? (
-                                                <option value="">
-                                                    — Оберіть підрозділ —
-                                                </option>
-                                            ) : null}
-                                            {catalog?.orgUnits.map((u) => (
-                                                <option
-                                                    key={u.id}
-                                                    value={String(u.id)}
-                                                >
-                                                    {u.orgPath} — {u.name}
-                                                </option>
-                                            ))}
-                                        </Form.Select>
-                                        <Form.Control.Feedback type="invalid">
-                                            {errors.orgUnitId?.message}
-                                        </Form.Control.Feedback>
+                                            }}
+                                            render={({ field }) => (
+                                                <SearchableTargetSelect
+                                                    id="single-invite-orgunit"
+                                                    size="md"
+                                                    alwaysShowSearch
+                                                    isInvalid={!!errors.orgUnitId}
+                                                    disabled={isSubmitting}
+                                                    options={adminUnitSelectData.options}
+                                                    optionLabels={adminUnitSelectData.labels}
+                                                    value={field.value}
+                                                    placeholder="— Оберіть підрозділ —"
+                                                    searchPlaceholder="Пошук підрозділу за назвою або шляхом…"
+                                                    ariaLabel="Структурний підрозділ"
+                                                    onChange={field.onChange}
+                                                />
+                                            )}
+                                        />
+                                        {errors.orgUnitId && (
+                                            <div className="invalid-feedback d-block">
+                                                {errors.orgUnitId.message}
+                                            </div>
+                                        )}
                                     </Form.Group>
                                 </Col>
 

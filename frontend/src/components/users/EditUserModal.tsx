@@ -288,7 +288,14 @@ export default function EditUserModal({
     };
 
     return (
-        <Modal show={show} onHide={onHide} size="lg" centered backdrop="static">
+        <Modal
+            show={show}
+            onHide={onHide}
+            size="lg"
+            centered
+            backdrop="static"
+            enforceFocus={false}
+        >
             <Form onSubmit={handleSubmit}>
                 <Modal.Header closeButton={!saving}>
                     <Modal.Title className="h5 d-flex align-items-center gap-2 flex-wrap">
@@ -395,15 +402,22 @@ export default function EditUserModal({
                                     </Form.Group>
                                 </Col>
                                 <Col md={7}>
-                                    <Form.Label className="small fw-medium">
+                                    <Form.Label
+                                        htmlFor="edit-user-group"
+                                        className="small fw-medium"
+                                    >
                                         Академічна група{' '}
                                         <span className="text-danger">*</span>
                                     </Form.Label>
                                     <SearchableTargetSelect
+                                        id="edit-user-group"
+                                        size="md"
+                                        alwaysShowSearch
                                         options={groupSelectData.options}
                                         optionLabels={groupSelectData.labels}
                                         value={groupIdStr}
                                         placeholder="Оберіть академічну групу…"
+                                        searchPlaceholder="Пошук за шифром групи, ОП, спеціальністю або кафедрою…"
                                         ariaLabel="Академічна група"
                                         disabled={saving}
                                         onChange={setGroupIdStr}
@@ -418,14 +432,21 @@ export default function EditUserModal({
                         {user.role === 'supervisor' && (
                             <>
                                 <Col xs={12}>
-                                    <Form.Label className="small fw-medium">
+                                    <Form.Label
+                                        htmlFor="edit-user-department"
+                                        className="small fw-medium"
+                                    >
                                         Кафедра <span className="text-danger">*</span>
                                     </Form.Label>
                                     <SearchableTargetSelect
+                                        id="edit-user-department"
+                                        size="md"
+                                        alwaysShowSearch
                                         options={departmentSelectData.options}
                                         optionLabels={departmentSelectData.labels}
                                         value={orgUnitValue}
                                         placeholder="Оберіть кафедру…"
+                                        searchPlaceholder="Пошук за назвою або скороченням кафедри…"
                                         ariaLabel="Кафедра наукового керівника"
                                         disabled={saving}
                                         onChange={setOrgUnitValue}
@@ -486,15 +507,22 @@ export default function EditUserModal({
                         {user.role === 'admin' && (
                             <>
                                 <Col md={7}>
-                                    <Form.Label className="small fw-medium">
+                                    <Form.Label
+                                        htmlFor="edit-user-admin-unit"
+                                        className="small fw-medium"
+                                    >
                                         Підрозділ адміністрування{' '}
                                         <span className="text-danger">*</span>
                                     </Form.Label>
                                     <SearchableTargetSelect
+                                        id="edit-user-admin-unit"
+                                        size="md"
+                                        alwaysShowSearch
                                         options={adminUnitSelectData.options}
                                         optionLabels={adminUnitSelectData.labels}
                                         value={orgUnitValue}
                                         placeholder="Оберіть підрозділ…"
+                                        searchPlaceholder="Пошук за назвою або скороченням підрозділу…"
                                         ariaLabel="Підрозділ адміністрування"
                                         disabled={saving}
                                         onChange={setOrgUnitValue}

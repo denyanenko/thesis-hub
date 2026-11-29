@@ -14,6 +14,9 @@ import {
     type ProgramDepartmentRef,
     type ProgramSpecialtyRef,
 } from '../../api/educationalPrograms';
+import SearchableTargetSelect, {
+    type SelectOptionItem,
+} from '../invitations/SearchableTargetSelect';
 import { getSpecialtyCodeStyle } from '../specialties/branchColors';
 
 type TargetMode = 'create' | 'existing';
@@ -48,7 +51,6 @@ export default function ReplaceEducationalProgramModal({
     );
 
     const [targetMode, setTargetMode] = useState<TargetMode>('create');
-    const [targetSearch, setTargetSearch] = useState('');
     const [selectedTargetId, setSelectedTargetId] = useState<number | ''>('');
 
     const [newName, setNewName] = useState(sourceProgram.name);
@@ -57,7 +59,6 @@ export default function ReplaceEducationalProgramModal({
             ? sourceProgram.specialtyId
             : '',
     );
-    const [specialtySearch, setSpecialtySearch] = useState('');
     const [newOrgUnitId, setNewOrgUnitId] = useState<number | ''>(
         activeDepartments.some((d) => d.id === sourceProgram.orgUnitId)
             ? sourceProgram.orgUnitId
@@ -72,28 +73,60 @@ export default function ReplaceEducationalProgramModal({
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const filteredCandidates = useMemo(() => {
-        const q = targetSearch.trim().toLowerCase();
-        if (!q) return activeCandidates;
-        return activeCandidates.filter(
-            (p) =>
-                p.name.toLowerCase().includes(q) ||
-                p.specialty.code.toLowerCase().includes(q) ||
-                (p.department.shortName ?? '').toLowerCase().includes(q) ||
-                p.department.name.toLowerCase().includes(q),
-        );
-    }, [activeCandidates, targetSearch]);
+    const candidateSelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const p of activeCandidates) {
+            const degreeShort = DEGREE_LEVEL_SHORT_LABELS[p.degreeLevel];
+            const deptLabel = p.department.shortName ?? p.department.name;
+            const label = `[${p.specialty.code}] ${p.name} (${degreeShort}, ${deptLabel})`;
+            const val = String(p.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${p.name} ${p.specialty.code} ${p.specialty.name} ${degreeShort} ${p.department.shortName ?? ''} ${p.department.name}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [activeCandidates]);
 
-    const filteredSpecialties = useMemo(() => {
-        const q = specialtySearch.trim().toLowerCase();
-        if (!q) return activeSpecialties;
-        return activeSpecialties.filter(
-            (s) =>
-                s.id === newSpecialtyId ||
-                s.code.toLowerCase().includes(q) ||
-                s.name.toLowerCase().includes(q),
-        );
-    }, [activeSpecialties, specialtySearch, newSpecialtyId]);
+    const specialtySelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const s of activeSpecialties) {
+            const label = `${s.code} — ${s.name}`;
+            const val = String(s.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${s.code} ${s.name}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [activeSpecialties]);
+
+    const departmentSelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const dept of activeDepartments) {
+            const parentPrefix = dept.parentShortName
+                ? `[${dept.parentShortName}] `
+                : dept.parentName
+                  ? `[${dept.parentName}] `
+                  : '';
+            const label = `${parentPrefix}${dept.shortName ? `${dept.shortName} — ` : ''}${dept.name}`;
+            const val = String(dept.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${dept.shortName ?? ''} ${dept.name} ${dept.parentShortName ?? ''} ${dept.parentName ?? ''}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [activeDepartments]);
 
     const selectedTarget = useMemo(
         () =>
@@ -188,7 +221,13 @@ export default function ReplaceEducationalProgramModal({
             : newName.trim() || '…';
 
     return (
-        <Modal show={show} onHide={submitting ? undefined : onHide} centered size="lg">
+        <Modal
+            show={show}
+            onHide={submitting ? undefined : onHide}
+            centered
+            size="lg"
+            enforceFocus={false}
+        >
             <Modal.Header closeButton={!submitting}>
                 <Modal.Title className="h5">
                     Заміна (перейменування / обʼєднання) освітньої програми
@@ -259,37 +298,24 @@ export default function ReplaceEducationalProgramModal({
                     </Form.Group>
 
                     {targetMode === 'existing' ? (
-                        <div className="mb-3">
-                            <Form.Control
-                                type="search"
-                                size="sm"
-                                className="mb-2"
-                                placeholder="Пошук активної ОП за назвою, спеціальністю або кафедрою…"
-                                value={targetSearch}
-                                onChange={(e) => setTargetSearch(e.target.value)}
+                        <Form.Group className="mb-3" controlId="ep-replace-existing-target">
+                            <Form.Label>Активна ОП-правонаступник</Form.Label>
+                            <SearchableTargetSelect
+                                id="ep-replace-existing-target"
+                                size="md"
+                                alwaysShowSearch
+                                options={candidateSelectData.options}
+                                optionLabels={candidateSelectData.labels}
+                                value={selectedTargetId === '' ? '' : String(selectedTargetId)}
+                                placeholder={`— Оберіть активну ОП (${activeCandidates.length}) —`}
+                                searchPlaceholder="Пошук активної ОП за назвою, спеціальністю або кафедрою…"
+                                ariaLabel="Активна ОП-правонаступник"
                                 disabled={submitting}
-                            />
-                            <Form.Select
-                                value={selectedTargetId}
-                                onChange={(e) =>
-                                    setSelectedTargetId(
-                                        e.target.value ? Number(e.target.value) : '',
-                                    )
+                                onChange={(val) =>
+                                    setSelectedTargetId(val ? Number(val) : '')
                                 }
-                                disabled={submitting}
-                            >
-                                <option value="">
-                                    — Оберіть активну ОП ({filteredCandidates.length}) —
-                                </option>
-                                {filteredCandidates.map((p) => (
-                                    <option key={p.id} value={p.id}>
-                                        [{p.specialty.code}] {p.name} (
-                                        {DEGREE_LEVEL_SHORT_LABELS[p.degreeLevel]},{' '}
-                                        {p.department.shortName ?? p.department.name})
-                                    </option>
-                                ))}
-                            </Form.Select>
-                        </div>
+                            />
+                        </Form.Group>
                     ) : (
                         <div className="mb-3">
                             <Form.Group className="mb-3" controlId="ep-replace-new-name">
@@ -307,31 +333,25 @@ export default function ReplaceEducationalProgramModal({
                                 <div className="col-md-7">
                                     <Form.Group controlId="ep-replace-new-specialty">
                                         <Form.Label>Спеціальність</Form.Label>
-                                        <Form.Control
-                                            type="search"
-                                            size="sm"
-                                            className="mb-2"
-                                            placeholder="Пошук спеціальності…"
-                                            value={specialtySearch}
-                                            onChange={(e) => setSpecialtySearch(e.target.value)}
-                                            disabled={submitting}
-                                        />
-                                        <Form.Select
-                                            value={newSpecialtyId}
-                                            onChange={(e) =>
-                                                setNewSpecialtyId(
-                                                    e.target.value ? Number(e.target.value) : '',
-                                                )
+                                        <SearchableTargetSelect
+                                            id="ep-replace-new-specialty"
+                                            size="md"
+                                            alwaysShowSearch
+                                            options={specialtySelectData.options}
+                                            optionLabels={specialtySelectData.labels}
+                                            value={
+                                                newSpecialtyId === ''
+                                                    ? ''
+                                                    : String(newSpecialtyId)
                                             }
+                                            placeholder="— Оберіть активну спеціальність —"
+                                            searchPlaceholder="Пошук спеціальності за кодом або назвою…"
+                                            ariaLabel="Спеціальність"
                                             disabled={submitting}
-                                        >
-                                            <option value="">— Оберіть активну спеціальність —</option>
-                                            {filteredSpecialties.map((s) => (
-                                                <option key={s.id} value={s.id}>
-                                                    {s.code} — {s.name}
-                                                </option>
-                                            ))}
-                                        </Form.Select>
+                                            onChange={(val) =>
+                                                setNewSpecialtyId(val ? Number(val) : '')
+                                            }
+                                        />
                                     </Form.Group>
                                 </div>
 
@@ -357,24 +377,21 @@ export default function ReplaceEducationalProgramModal({
 
                             <Form.Group controlId="ep-replace-new-dept">
                                 <Form.Label>Випускова кафедра</Form.Label>
-                                <Form.Select
-                                    value={newOrgUnitId}
-                                    onChange={(e) =>
-                                        setNewOrgUnitId(
-                                            e.target.value ? Number(e.target.value) : '',
-                                        )
-                                    }
+                                <SearchableTargetSelect
+                                    id="ep-replace-new-dept"
+                                    size="md"
+                                    alwaysShowSearch
+                                    options={departmentSelectData.options}
+                                    optionLabels={departmentSelectData.labels}
+                                    value={newOrgUnitId === '' ? '' : String(newOrgUnitId)}
+                                    placeholder="— Оберіть активну кафедру —"
+                                    searchPlaceholder="Пошук кафедри за назвою, абревіатурою або факультетом…"
+                                    ariaLabel="Випускова кафедра"
                                     disabled={submitting}
-                                >
-                                    <option value="">— Оберіть активну кафедру —</option>
-                                    {activeDepartments.map((dept) => (
-                                        <option key={dept.id} value={dept.id}>
-                                            {dept.parentShortName ? `[${dept.parentShortName}] ` : ''}
-                                            {dept.shortName ? `${dept.shortName} — ` : ''}
-                                            {dept.name}
-                                        </option>
-                                    ))}
-                                </Form.Select>
+                                    onChange={(val) =>
+                                        setNewOrgUnitId(val ? Number(val) : '')
+                                    }
+                                />
                             </Form.Group>
                         </div>
                     )}

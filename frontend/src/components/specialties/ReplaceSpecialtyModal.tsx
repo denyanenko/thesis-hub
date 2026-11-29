@@ -9,6 +9,9 @@ import {
     type SpecialtyItem,
     type SpecialtyProgramsAction,
 } from '../../api/specialties';
+import SearchableTargetSelect, {
+    type SelectOptionItem,
+} from '../invitations/SearchableTargetSelect';
 import { getSpecialtyCodeStyle } from './branchColors';
 
 type TargetMode = 'create' | 'existing';
@@ -38,7 +41,6 @@ export default function ReplaceSpecialtyModal({
     const [targetMode, setTargetMode] = useState<TargetMode>(
         activeCandidates.length > 0 ? 'existing' : 'create',
     );
-    const [targetSearch, setTargetSearch] = useState('');
     const [selectedTargetId, setSelectedTargetId] = useState<number | ''>('');
     const [newCode, setNewCode] = useState('');
     const [newName, setNewName] = useState(sourceSpecialty.name);
@@ -49,13 +51,21 @@ export default function ReplaceSpecialtyModal({
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const filteredCandidates = useMemo(() => {
-        const q = targetSearch.trim().toLowerCase();
-        if (!q) return activeCandidates;
-        return activeCandidates.filter(
-            (s) => s.code.toLowerCase().includes(q) || s.name.toLowerCase().includes(q),
-        );
-    }, [activeCandidates, targetSearch]);
+    const candidateSelectData = useMemo(() => {
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        for (const s of activeCandidates) {
+            const label = `${s.code} — ${s.name}`;
+            const val = String(s.id);
+            options.push({
+                value: val,
+                label,
+                searchText: `${s.code} ${s.name}`.toLowerCase(),
+            });
+            labels.set(val, label);
+        }
+        return { options, labels };
+    }, [activeCandidates]);
 
     const selectedTarget = useMemo(
         () =>
@@ -136,7 +146,13 @@ export default function ReplaceSpecialtyModal({
     };
 
     return (
-        <Modal show={show} onHide={submitting ? undefined : onHide} centered size="lg">
+        <Modal
+            show={show}
+            onHide={submitting ? undefined : onHide}
+            centered
+            size="lg"
+            enforceFocus={false}
+        >
             <Modal.Header closeButton={!submitting}>
                 <Modal.Title className="h5">Заміна (перекодування) спеціальності</Modal.Title>
             </Modal.Header>
@@ -208,38 +224,24 @@ export default function ReplaceSpecialtyModal({
                     </Form.Group>
 
                     {targetMode === 'existing' ? (
-                        <div className="mb-3">
-                            <Form.Group className="mb-2" controlId="replace-target-search">
-                                <Form.Control
-                                    type="search"
-                                    size="sm"
-                                    placeholder="Швидкий пошук за кодом або назвою…"
-                                    value={targetSearch}
-                                    onChange={(e) => setTargetSearch(e.target.value)}
-                                    disabled={submitting}
-                                />
-                            </Form.Group>
-                            <Form.Group controlId="replace-target-select">
-                                <Form.Select
-                                    value={selectedTargetId}
-                                    onChange={(e) =>
-                                        setSelectedTargetId(
-                                            e.target.value ? Number(e.target.value) : '',
-                                        )
-                                    }
-                                    disabled={submitting}
-                                >
-                                    <option value="">
-                                        — Оберіть активну спеціальність ({filteredCandidates.length}) —
-                                    </option>
-                                    {filteredCandidates.map((s) => (
-                                        <option key={s.id} value={s.id}>
-                                            {s.code} — {s.name}
-                                        </option>
-                                    ))}
-                                </Form.Select>
-                            </Form.Group>
-                        </div>
+                        <Form.Group className="mb-3" controlId="replace-target-select">
+                            <Form.Label>Активна спеціальність-правонаступник</Form.Label>
+                            <SearchableTargetSelect
+                                id="replace-target-select"
+                                size="md"
+                                alwaysShowSearch
+                                options={candidateSelectData.options}
+                                optionLabels={candidateSelectData.labels}
+                                value={selectedTargetId === '' ? '' : String(selectedTargetId)}
+                                placeholder={`— Оберіть активну спеціальність (${activeCandidates.length}) —`}
+                                searchPlaceholder="Пошук спеціальності за кодом або назвою…"
+                                ariaLabel="Активна спеціальність-правонаступник"
+                                disabled={submitting}
+                                onChange={(val) =>
+                                    setSelectedTargetId(val ? Number(val) : '')
+                                }
+                            />
+                        </Form.Group>
                     ) : (
                         <div className="row g-3 mb-3">
                             <div className="col-sm-4">

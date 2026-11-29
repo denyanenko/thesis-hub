@@ -11,6 +11,9 @@ import {
     type HierarchyRuleItem,
     type OrgUnitTreeItem,
 } from '../../api/orgUnits';
+import SearchableTargetSelect, {
+    type SelectOptionItem,
+} from '../invitations/SearchableTargetSelect';
 
 interface MoveOrgUnitModalProps {
     show: boolean;
@@ -39,7 +42,7 @@ export default function MoveOrgUnitModal({
     const [submitting, setSubmitting] = useState(false);
     const [serverError, setServerError] = useState<string | null>(null);
 
-    const { canMoveToRoot, candidates } = useMemo(() => {
+    const { canMoveToRoot, candidates, selectData } = useMemo(() => {
         const byId = new Map(allUnits.map((u) => [u.id, u]));
 
         // Збираємо id самої одиниці та всіх її нащадків, щоб виключити цикли
@@ -93,13 +96,43 @@ export default function MoveOrgUnitModal({
                 }
                 return true;
             })
-            .map((candidate) => ({
-                id: candidate.id,
-                label: `${buildPath(candidate)} (${ORG_UNIT_TYPE_LABELS[candidate.unitType]})`,
-            }))
+            .map((candidate) => {
+                const path = buildPath(candidate);
+                const typeLabel = ORG_UNIT_TYPE_LABELS[candidate.unitType];
+                return {
+                    id: candidate.id,
+                    label: `${path} (${typeLabel})`,
+                    searchText: `${path} ${candidate.name} ${candidate.shortName ?? ''} ${typeLabel}`.toLowerCase(),
+                };
+            })
             .sort((a, b) => a.label.localeCompare(b.label, 'uk'));
 
-        return { canMoveToRoot: allowRoot, candidates: validCandidates };
+        const options: SelectOptionItem[] = [];
+        const labels = new Map<string, string>();
+        if (allowRoot) {
+            const rootLabel = '— Кореневий рівень (без батька) —';
+            options.push({
+                value: ROOT_VALUE,
+                label: rootLabel,
+                searchText: 'кореневий рівень без батька root',
+            });
+            labels.set(ROOT_VALUE, rootLabel);
+        }
+        for (const c of validCandidates) {
+            const val = String(c.id);
+            options.push({
+                value: val,
+                label: c.label,
+                searchText: c.searchText,
+            });
+            labels.set(val, c.label);
+        }
+
+        return {
+            canMoveToRoot: allowRoot,
+            candidates: validCandidates,
+            selectData: { options, labels },
+        };
     }, [allUnits, actor.isSuperAdmin, hierarchyRules, unit]);
 
     const currentValue =
@@ -128,7 +161,12 @@ export default function MoveOrgUnitModal({
     const hasAnyOption = canMoveToRoot || candidates.length > 0;
 
     return (
-        <Modal show={show} onHide={submitting ? undefined : onHide} centered>
+        <Modal
+            show={show}
+            onHide={submitting ? undefined : onHide}
+            centered
+            enforceFocus={false}
+        >
             <Modal.Header closeButton={!submitting}>
                 <Modal.Title className="h5">Переміщення підрозділу</Modal.Title>
             </Modal.Header>
@@ -156,25 +194,22 @@ export default function MoveOrgUnitModal({
                     ) : (
                         <Form.Group controlId="move-parent-select">
                             <Form.Label>Новий батьківський підрозділ</Form.Label>
-                            <Form.Select
+                            <SearchableTargetSelect
+                                id="move-parent-select"
+                                size="md"
+                                alwaysShowSearch
+                                options={selectData.options}
+                                optionLabels={selectData.labels}
                                 value={selectedValue}
+                                placeholder="— Оберіть батьківський підрозділ —"
+                                searchPlaceholder="Пошук підрозділу за назвою, абревіатурою або типом…"
+                                ariaLabel="Новий батьківський підрозділ"
                                 disabled={submitting}
-                                onChange={(e) => {
+                                onChange={(val) => {
                                     setServerError(null);
-                                    setSelectedValue(e.target.value);
+                                    setSelectedValue(val);
                                 }}
-                            >
-                                {canMoveToRoot && (
-                                    <option value={ROOT_VALUE}>
-                                        — Кореневий рівень (без батька) —
-                                    </option>
-                                )}
-                                {candidates.map((c) => (
-                                    <option key={c.id} value={String(c.id)}>
-                                        {c.label}
-                                    </option>
-                                ))}
-                            </Form.Select>
+                            />
                         </Form.Group>
                     )}
                 </Modal.Body>
