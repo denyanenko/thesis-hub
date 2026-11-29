@@ -14,6 +14,7 @@ thesis-hub/
 ├── server/                         # Backend: NestJS 12 + Drizzle ORM + PostgreSQL
 │   ├── src/
 │   │   ├── auth/                   # JWT у HttpOnly cookies, refresh rotation, RBAC (@Auth, @Roles)
+│   │   ├── campaigns/              # Кампанії кваліфікаційних робіт (життєвий цикл, підключення груп, квоти керівників, призначення робіт, динамічний workspace)
 │   │   ├── config/                 # Валідація .env (AppConfigService, API_PREFIX = 'api')
 │   │   ├── database/               # Drizzle schema.ts, relations.ts, migrate.ts, check-schema.ts, сіди
 │   │   ├── educational-programs/   # Освітні програми (CRUD, scope кафедр, заміна/перейменування)

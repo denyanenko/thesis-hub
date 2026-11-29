@@ -20,6 +20,8 @@ import {
 import { DRIZZLE, type DrizzleDB } from '../database/database.module.js';
 import {
   admins,
+  campaignStudentOverrides,
+  campaignSupervisors,
   educationalPrograms,
   groups,
   orgUnits,
@@ -27,6 +29,7 @@ import {
   specialties,
   students,
   supervisors,
+  theses,
   userInvitations,
   users,
 } from '../database/schema.js';
@@ -1277,13 +1280,73 @@ export class UsersService {
    * `supervisors` / `admins` (із `ON DELETE RESTRICT`) обов’язково доповнити цей метод,
    * щоб UI та API завчасно блокували видалення із зрозумілою причиною (див. AGENTS.md §6).
    */
-  private getDeleteBlockingReasons(
+  private async getDeleteBlockingReasons(
     userIds: number[],
   ): Promise<Map<number, string>> {
+    const reasons = new Map<number, string>();
     if (userIds.length === 0) {
-      return Promise.resolve(new Map());
+      return reasons;
     }
-    return Promise.resolve(new Map());
+
+    const [thesisRows, overrideRows, supervisorSettingRows] = await Promise.all([
+      this.db
+        .select({
+          studentUserId: theses.studentUserId,
+          supervisorUserId: theses.supervisorUserId,
+        })
+        .from(theses)
+        .where(
+          or(
+            inArray(theses.studentUserId, userIds),
+            inArray(theses.supervisorUserId, userIds),
+          ),
+        ),
+      this.db
+        .select({ studentUserId: campaignStudentOverrides.studentUserId })
+        .from(campaignStudentOverrides)
+        .where(inArray(campaignStudentOverrides.studentUserId, userIds)),
+      this.db
+        .select({ supervisorUserId: campaignSupervisors.supervisorUserId })
+        .from(campaignSupervisors)
+        .where(inArray(campaignSupervisors.supervisorUserId, userIds)),
+    ]);
+
+    const userIdSet = new Set(userIds);
+
+    for (const row of thesisRows) {
+      if (userIdSet.has(row.studentUserId)) {
+        reasons.set(
+          row.studentUserId,
+          'Неможливо видалити студента, оскільки з ним пов’язана кваліфікаційна робота в кампанії. Залиште обліковий запис деактивованим.',
+        );
+      }
+      if (userIdSet.has(row.supervisorUserId)) {
+        reasons.set(
+          row.supervisorUserId,
+          'Неможливо видалити наукового керівника, оскільки за ним закріплені кваліфікаційні роботи в кампаніях. Залиште обліковий запис деактивованим.',
+        );
+      }
+    }
+
+    for (const row of overrideRows) {
+      if (!reasons.has(row.studentUserId)) {
+        reasons.set(
+          row.studentUserId,
+          'Неможливо видалити студента, оскільки для нього задані індивідуальні правила участі в кампаніях. Спочатку приберіть їх у кампанії або залиште акаунт деактивованим.',
+        );
+      }
+    }
+
+    for (const row of supervisorSettingRows) {
+      if (!reasons.has(row.supervisorUserId)) {
+        reasons.set(
+          row.supervisorUserId,
+          'Неможливо видалити наукового керівника, оскільки для нього задані налаштування участі або квоти в кампаніях. Спочатку скиньте їх у кампанії або залиште акаунт деактивованим.',
+        );
+      }
+    }
+
+    return reasons;
   }
 
   private async hydrateSingleUser(
