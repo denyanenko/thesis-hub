@@ -20,6 +20,7 @@ interface NavLinkItem {
 // Пункти меню в масиві: щоб додати розділ, достатньо дописати один рядок
 const NAV_LINKS: NavLinkItem[] = [
     { to: '/', label: 'Головна', end: true },
+    { to: '/campaigns', label: 'Кампанії', roles: ['admin', 'supervisor', 'student'] },
     { to: '/admin/org-structure', label: 'Оргструктура', roles: ['admin'] },
     { to: '/admin/specialties', label: 'Спеціальності', roles: ['admin'] },
     { to: '/admin/educational-programs', label: 'Освітні програми', roles: ['admin'] },

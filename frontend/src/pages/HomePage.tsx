@@ -26,6 +26,14 @@ export default function HomePage() {
                         </Link>
                     </div>
                 )}
+                {!loading && user && (
+                    <div className="d-flex justify-content-center gap-3 mt-4">
+                        <Link to="/campaigns" className="btn btn-primary btn-lg px-4 shadow-sm">
+                            <i className="bi bi-kanban me-2" />
+                            Перейти до кампаній
+                        </Link>
+                    </div>
+                )}
             </div>
 
             {/* Секція ключових функцій (Переваги) */}

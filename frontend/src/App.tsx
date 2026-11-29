@@ -8,6 +8,8 @@ import ConfirmEmailChangePage from './pages/ConfirmEmailChangePage';
 import RevertEmailChangePage from './pages/RevertEmailChangePage';
 import EmergencyPasswordLockPage from './pages/EmergencyPasswordLockPage';
 import ProfilePage from './pages/ProfilePage';
+import CampaignsPage from './pages/CampaignsPage';
+import CampaignWorkspacePage from './pages/CampaignWorkspacePage';
 import OrgStructurePage from './pages/OrgStructurePage';
 import SpecialtiesPage from './pages/SpecialtiesPage';
 import EducationalProgramsPage from './pages/EducationalProgramsPage';
@@ -38,6 +40,8 @@ export default function App() {
                 {/* Для будь-якого залогіненого */}
                 <Route element={<ProtectedRoute />}>
                     <Route path="profile" element={<ProfilePage />} />
+                    <Route path="campaigns" element={<CampaignsPage />} />
+                    <Route path="campaigns/:id" element={<CampaignWorkspacePage />} />
                 </Route>
 
                 {/* Адміністрування */}
