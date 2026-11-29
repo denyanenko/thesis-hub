@@ -34,6 +34,27 @@ export const invitationEmailStatus = pgEnum('invitation_email_status', [
     'sent',
     'failed',
 ]);
+export const campaignStatus = pgEnum('campaign_status', [
+    'draft',
+    'supervisor_selection',
+    'in_progress',
+    'defense',
+    'completed',
+]);
+export const campaignStudentOverrideType = pgEnum(
+    'campaign_student_override_type',
+    ['include', 'exclude'],
+);
+export const thesisStatus = pgEnum('thesis_status', [
+    'assigned',
+    'topic_submitted',
+    'topic_approved',
+    'in_progress',
+    'ready_for_defense',
+    'defended',
+    'failed',
+    'withdrawn',
+]);
 
 export const orgUnits = pgTable(
     'org_units',
@@ -500,6 +521,279 @@ export const userInvitations = pgTable(
         check(
             'chk_user_invitations_pending_requires_user',
             sql`accepted_at IS NOT NULL OR revoked_at IS NOT NULL OR user_id IS NOT NULL`,
+        ),
+    ],
+);
+
+export const thesisCampaigns = pgTable(
+    'thesis_campaigns',
+    {
+        id: bigint({ mode: 'number' })
+            .primaryKey()
+            .generatedAlwaysAsIdentity({ name: 'thesis_campaigns_id_seq' }),
+        orgUnitId: bigint('org_unit_id', { mode: 'number' }).notNull(),
+        name: text().notNull(),
+        degreeLevel: degreeLevel('degree_level').notNull(),
+        academicYear: text('academic_year').notNull(),
+        status: campaignStatus('status').default('draft').notNull(),
+        description: text(),
+        defaultSupervisorQuota: smallint('default_supervisor_quota'),
+        maxActiveRequests: smallint('max_active_requests').default(3).notNull(),
+        selectionStartsAt: timestamp('selection_starts_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        selectionEndsAt: timestamp('selection_ends_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        defenseStartsAt: timestamp('defense_starts_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        defenseEndsAt: timestamp('defense_ends_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        completedAt: timestamp('completed_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        createdByUserId: bigint('created_by_user_id', { mode: 'number' }),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.orgUnitId],
+            foreignColumns: [orgUnits.id],
+            name: 'thesis_campaigns_org_unit_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.createdByUserId],
+            foreignColumns: [users.id],
+            name: 'thesis_campaigns_created_by_user_id_fkey',
+        }).onDelete('set null'),
+        unique('thesis_campaigns_org_unit_id_name_academic_year_key').on(
+            table.orgUnitId,
+            table.name,
+            table.academicYear,
+        ),
+        index('idx_thesis_campaigns_org_unit').on(table.orgUnitId),
+        index('idx_thesis_campaigns_status_year').on(
+            table.status,
+            table.academicYear,
+        ),
+        check(
+            'chk_thesis_campaigns_name_not_blank',
+            sql`length(btrim(name)) > 0`,
+        ),
+        check(
+            'chk_thesis_campaigns_academic_year_format',
+            sql`academic_year ~ '^[0-9]{4}/[0-9]{4}$'`,
+        ),
+        check(
+            'chk_thesis_campaigns_default_quota_non_negative',
+            sql`default_supervisor_quota IS NULL OR default_supervisor_quota >= 0`,
+        ),
+        check(
+            'chk_thesis_campaigns_max_active_requests_positive',
+            sql`max_active_requests BETWEEN 1 AND 20`,
+        ),
+        check(
+            'chk_thesis_campaigns_selection_dates_order',
+            sql`selection_starts_at IS NULL OR selection_ends_at IS NULL OR selection_ends_at > selection_starts_at`,
+        ),
+        check(
+            'chk_thesis_campaigns_defense_dates_order',
+            sql`defense_starts_at IS NULL OR defense_ends_at IS NULL OR defense_ends_at > defense_starts_at`,
+        ),
+        check(
+            'chk_thesis_campaigns_completed_at_consistency',
+            sql`status = 'completed' OR completed_at IS NULL`,
+        ),
+    ],
+);
+
+export const campaignGroups = pgTable(
+    'campaign_groups',
+    {
+        campaignId: bigint('campaign_id', { mode: 'number' }).notNull(),
+        groupId: bigint('group_id', { mode: 'number' }).notNull(),
+        addedAt: timestamp('added_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.campaignId],
+            foreignColumns: [thesisCampaigns.id],
+            name: 'campaign_groups_campaign_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.groupId],
+            foreignColumns: [groups.id],
+            name: 'campaign_groups_group_id_fkey',
+        }).onDelete('restrict'),
+        primaryKey({
+            columns: [table.campaignId, table.groupId],
+            name: 'campaign_groups_pkey',
+        }),
+        index('idx_campaign_groups_group').on(table.groupId),
+    ],
+);
+
+export const campaignStudentOverrides = pgTable(
+    'campaign_student_overrides',
+    {
+        campaignId: bigint('campaign_id', { mode: 'number' }).notNull(),
+        studentUserId: bigint('student_user_id', { mode: 'number' }).notNull(),
+        overrideType: campaignStudentOverrideType('override_type').notNull(),
+        reason: text(),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.campaignId],
+            foreignColumns: [thesisCampaigns.id],
+            name: 'campaign_student_overrides_campaign_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.studentUserId],
+            foreignColumns: [students.userId],
+            name: 'campaign_student_overrides_student_user_id_fkey',
+        }).onDelete('restrict'),
+        primaryKey({
+            columns: [table.campaignId, table.studentUserId],
+            name: 'campaign_student_overrides_pkey',
+        }),
+        index('idx_campaign_student_overrides_student').on(table.studentUserId),
+    ],
+);
+
+export const campaignSupervisors = pgTable(
+    'campaign_supervisors',
+    {
+        campaignId: bigint('campaign_id', { mode: 'number' }).notNull(),
+        supervisorUserId: bigint('supervisor_user_id', {
+            mode: 'number',
+        }).notNull(),
+        isParticipating: boolean('is_participating').default(true).notNull(),
+        maxStudents: smallint('max_students'),
+        note: text(),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.campaignId],
+            foreignColumns: [thesisCampaigns.id],
+            name: 'campaign_supervisors_campaign_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.supervisorUserId],
+            foreignColumns: [supervisors.userId],
+            name: 'campaign_supervisors_supervisor_user_id_fkey',
+        }).onDelete('restrict'),
+        primaryKey({
+            columns: [table.campaignId, table.supervisorUserId],
+            name: 'campaign_supervisors_pkey',
+        }),
+        index('idx_campaign_supervisors_supervisor').on(table.supervisorUserId),
+        check(
+            'chk_campaign_supervisors_max_students_non_negative',
+            sql`max_students IS NULL OR max_students >= 0`,
+        ),
+    ],
+);
+
+export const theses = pgTable(
+    'theses',
+    {
+        id: bigint({ mode: 'number' })
+            .primaryKey()
+            .generatedAlwaysAsIdentity({ name: 'theses_id_seq' }),
+        campaignId: bigint('campaign_id', { mode: 'number' }).notNull(),
+        studentUserId: bigint('student_user_id', { mode: 'number' }).notNull(),
+        supervisorUserId: bigint('supervisor_user_id', {
+            mode: 'number',
+        }).notNull(),
+        groupId: bigint('group_id', { mode: 'number' }),
+        status: thesisStatus('status').default('assigned').notNull(),
+        titleUk: text('title_uk'),
+        titleEn: text('title_en'),
+        assignedAt: timestamp('assigned_at', {
+            withTimezone: true,
+            mode: 'string',
+        })
+            .defaultNow()
+            .notNull(),
+        defendedAt: timestamp('defended_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.campaignId],
+            foreignColumns: [thesisCampaigns.id],
+            name: 'theses_campaign_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.studentUserId],
+            foreignColumns: [students.userId],
+            name: 'theses_student_user_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.supervisorUserId],
+            foreignColumns: [supervisors.userId],
+            name: 'theses_supervisor_user_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.groupId],
+            foreignColumns: [groups.id],
+            name: 'theses_group_id_fkey',
+        }).onDelete('restrict'),
+        unique('theses_campaign_id_student_user_id_key').on(
+            table.campaignId,
+            table.studentUserId,
+        ),
+        index('idx_theses_campaign_supervisor').on(
+            table.campaignId,
+            table.supervisorUserId,
+        ),
+        index('idx_theses_student').on(table.studentUserId),
+        index('idx_theses_supervisor').on(table.supervisorUserId),
+        check(
+            'chk_theses_title_uk_not_blank',
+            sql`title_uk IS NULL OR length(btrim(title_uk)) > 0`,
+        ),
+        check(
+            'chk_theses_title_en_not_blank',
+            sql`title_en IS NULL OR length(btrim(title_en)) > 0`,
+        ),
+        check(
+            'chk_theses_defended_at_consistency',
+            sql`status = 'defended' OR defended_at IS NULL`,
         ),
     ],
 );

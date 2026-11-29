@@ -11,6 +11,11 @@ import {
   refreshTokens,
   orgUnitAllowedChildren,
   userInvitations,
+  thesisCampaigns,
+  campaignGroups,
+  campaignStudentOverrides,
+  campaignSupervisors,
+  theses,
 } from './schema.js';
 
 export const orgUnitsRelations = relations(orgUnits, ({ one, many }) => ({
@@ -34,6 +39,7 @@ export const orgUnitsRelations = relations(orgUnits, ({ one, many }) => ({
   supervisors: many(supervisors),
   admins: many(admins),
   orgUnitAllowedChildren: many(orgUnitAllowedChildren),
+  thesisCampaigns: many(thesisCampaigns),
 }));
 
 export const educationalProgramsRelations = relations(
@@ -77,9 +83,11 @@ export const groupsRelations = relations(groups, ({ one, many }) => ({
     references: [educationalPrograms.id],
   }),
   students: many(students),
+  campaignGroups: many(campaignGroups),
+  theses: many(theses),
 }));
 
-export const studentsRelations = relations(students, ({ one }) => ({
+export const studentsRelations = relations(students, ({ one, many }) => ({
   group: one(groups, {
     fields: [students.groupId],
     references: [groups.id],
@@ -88,6 +96,8 @@ export const studentsRelations = relations(students, ({ one }) => ({
     fields: [students.userId],
     references: [users.id],
   }),
+  campaignOverrides: many(campaignStudentOverrides),
+  theses: many(theses),
 }));
 
 export const usersRelations = relations(users, ({ one, many }) => ({
@@ -101,9 +111,10 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   sentInvitations: many(userInvitations, {
     relationName: 'userInvitations_invitedByUserId_users_id',
   }),
+  createdCampaigns: many(thesisCampaigns),
 }));
 
-export const supervisorsRelations = relations(supervisors, ({ one }) => ({
+export const supervisorsRelations = relations(supervisors, ({ one, many }) => ({
   orgUnit: one(orgUnits, {
     fields: [supervisors.orgUnitId],
     references: [orgUnits.id],
@@ -112,6 +123,8 @@ export const supervisorsRelations = relations(supervisors, ({ one }) => ({
     fields: [supervisors.userId],
     references: [users.id],
   }),
+  campaignSettings: many(campaignSupervisors),
+  theses: many(theses),
 }));
 
 export const adminsRelations = relations(admins, ({ one }) => ({
@@ -168,3 +181,82 @@ export const userInvitationsRelations = relations(
     }),
   }),
 );
+
+export const thesisCampaignsRelations = relations(
+  thesisCampaigns,
+  ({ one, many }) => ({
+    orgUnit: one(orgUnits, {
+      fields: [thesisCampaigns.orgUnitId],
+      references: [orgUnits.id],
+    }),
+    createdBy: one(users, {
+      fields: [thesisCampaigns.createdByUserId],
+      references: [users.id],
+    }),
+    campaignGroups: many(campaignGroups),
+    studentOverrides: many(campaignStudentOverrides),
+    supervisorSettings: many(campaignSupervisors),
+    theses: many(theses),
+  }),
+);
+
+export const campaignGroupsRelations = relations(
+  campaignGroups,
+  ({ one }) => ({
+    campaign: one(thesisCampaigns, {
+      fields: [campaignGroups.campaignId],
+      references: [thesisCampaigns.id],
+    }),
+    group: one(groups, {
+      fields: [campaignGroups.groupId],
+      references: [groups.id],
+    }),
+  }),
+);
+
+export const campaignStudentOverridesRelations = relations(
+  campaignStudentOverrides,
+  ({ one }) => ({
+    campaign: one(thesisCampaigns, {
+      fields: [campaignStudentOverrides.campaignId],
+      references: [thesisCampaigns.id],
+    }),
+    student: one(students, {
+      fields: [campaignStudentOverrides.studentUserId],
+      references: [students.userId],
+    }),
+  }),
+);
+
+export const campaignSupervisorsRelations = relations(
+  campaignSupervisors,
+  ({ one }) => ({
+    campaign: one(thesisCampaigns, {
+      fields: [campaignSupervisors.campaignId],
+      references: [thesisCampaigns.id],
+    }),
+    supervisor: one(supervisors, {
+      fields: [campaignSupervisors.supervisorUserId],
+      references: [supervisors.userId],
+    }),
+  }),
+);
+
+export const thesesRelations = relations(theses, ({ one }) => ({
+  campaign: one(thesisCampaigns, {
+    fields: [theses.campaignId],
+    references: [thesisCampaigns.id],
+  }),
+  student: one(students, {
+    fields: [theses.studentUserId],
+    references: [students.userId],
+  }),
+  supervisor: one(supervisors, {
+    fields: [theses.supervisorUserId],
+    references: [supervisors.userId],
+  }),
+  group: one(groups, {
+    fields: [theses.groupId],
+    references: [groups.id],
+  }),
+}));
