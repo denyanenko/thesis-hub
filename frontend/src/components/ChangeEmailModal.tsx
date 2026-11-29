@@ -91,7 +91,7 @@ export default function ChangeEmailModal({
             ) : (
                 <Form onSubmit={handleSubmit(onSubmit)} noValidate>
                     <Modal.Body>
-                        <p className="text-muted small mb-3">
+                        <p className="text-muted small mb-3 text-break">
                             Поточна адреса: <strong>{currentEmail}</strong>. На нову пошту
                             надійде лист для підтвердження.
                         </p>
