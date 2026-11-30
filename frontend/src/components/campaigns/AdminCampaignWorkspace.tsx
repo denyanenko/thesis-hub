@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
@@ -589,7 +590,12 @@ export default function AdminCampaignWorkspace({
                                                 <tr key={p.userId}>
                                                     <td>
                                                         <div className="fw-semibold">
-                                                            {formatFullName(p)}
+                                                            <Link
+                                                                to={`/users/${p.userId}`}
+                                                                className="entity-link"
+                                                            >
+                                                                {formatFullName(p)}
+                                                            </Link>
                                                         </div>
                                                         <div className="small text-muted">
                                                             {p.email} · № {p.studentNumber}
@@ -649,9 +655,14 @@ export default function AdminCampaignWorkspace({
                                                         {p.thesis ? (
                                                             <div>
                                                                 <div className="fw-semibold">
-                                                                    {formatFullName(
-                                                                        p.thesis.supervisor,
-                                                                    )}
+                                                                    <Link
+                                                                        to={`/users/${p.thesis.supervisor.userId}`}
+                                                                        className="entity-link"
+                                                                    >
+                                                                        {formatFullName(
+                                                                            p.thesis.supervisor,
+                                                                        )}
+                                                                    </Link>
                                                                 </div>
                                                                 <div className="small text-muted">
                                                                     {p.thesis.titleUk ??
@@ -783,7 +794,12 @@ export default function AdminCampaignWorkspace({
                                                 <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
                                                     <div>
                                                         <div className="fw-semibold">
-                                                            {formatFullName(p)}
+                                                            <Link
+                                                                to={`/users/${p.userId}`}
+                                                                className="entity-link"
+                                                            >
+                                                                {formatFullName(p)}
+                                                            </Link>
                                                         </div>
                                                         <div className="small text-muted">
                                                             {p.groupName ?? 'Без групи'} · №{' '}
@@ -830,9 +846,14 @@ export default function AdminCampaignWorkspace({
                                                             Керівник:{' '}
                                                         </span>
                                                         <strong>
-                                                            {formatFullName(
-                                                                p.thesis.supervisor,
-                                                            )}
+                                                            <Link
+                                                                to={`/users/${p.thesis.supervisor.userId}`}
+                                                                className="entity-link"
+                                                            >
+                                                                {formatFullName(
+                                                                    p.thesis.supervisor,
+                                                                )}
+                                                            </Link>
                                                         </strong>
                                                         {p.thesis.titleUk && (
                                                             <div className="text-muted">
@@ -936,7 +957,14 @@ export default function AdminCampaignWorkspace({
                                                 className="border rounded-2 p-2 px-3 bg-light d-flex flex-wrap align-items-center justify-content-between gap-2"
                                             >
                                                 <div className="small">
-                                                    <strong>{formatFullName(ex)}</strong>{' '}
+                                                    <strong>
+                                                        <Link
+                                                            to={`/users/${ex.userId}`}
+                                                            className="entity-link"
+                                                        >
+                                                            {formatFullName(ex)}
+                                                        </Link>
+                                                    </strong>{' '}
                                                     ({ex.groupName ?? 'без групи'})
                                                     {ex.overrideReason && (
                                                         <span className="text-muted ms-2">
@@ -1049,7 +1077,12 @@ export default function AdminCampaignWorkspace({
                                                 >
                                                     <td>
                                                         <div className="fw-semibold">
-                                                            {formatFullName(sup)}
+                                                            <Link
+                                                                to={`/users/${sup.userId}`}
+                                                                className="entity-link"
+                                                            >
+                                                                {formatFullName(sup)}
+                                                            </Link>
                                                             {sup.isExternal && (
                                                                 <Badge
                                                                     bg="info"
@@ -1190,7 +1223,12 @@ export default function AdminCampaignWorkspace({
                                                 <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
                                                     <div>
                                                         <div className="fw-semibold">
-                                                            {formatFullName(sup)}
+                                                            <Link
+                                                                to={`/users/${sup.userId}`}
+                                                                className="entity-link"
+                                                            >
+                                                                {formatFullName(sup)}
+                                                            </Link>
                                                         </div>
                                                         <div className="small text-muted">
                                                             {sup.department?.shortName ??

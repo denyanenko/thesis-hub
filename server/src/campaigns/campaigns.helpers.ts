@@ -42,10 +42,11 @@ export const SUPERVISION_REQUEST_STATUS_ORDER: Record<
   number
 > = {
   pending: 0,
-  accepted: 1,
-  rejected: 2,
-  withdrawn: 3,
-  expired: 4,
+  queued: 1,
+  accepted: 2,
+  rejected: 3,
+  withdrawn: 4,
+  expired: 5,
 };
 
 export function compareUk(a: string, b: string): number {
@@ -205,9 +206,17 @@ export function mapCampaignPgError(
         'Для цього студента вже існує кваліфікаційна робота в цій кампанії',
       );
     }
-    if (message.includes('uq_supervision_requests_pending_pair')) {
+    if (
+      message.includes('uq_supervision_requests_active_pair') ||
+      message.includes('uq_supervision_requests_pending_pair')
+    ) {
       throw new ConflictException(
-        'Ви вже надіслали активну заявку цьому науковому керівнику',
+        'Цього наукового керівника вже додано до вашої черги заявок',
+      );
+    }
+    if (message.includes('uq_supervision_requests_one_pending_per_student')) {
+      throw new ConflictException(
+        'У вас уже є активна заявка на розгляді. Оновіть сторінку та спробуйте ще раз.',
       );
     }
     if (message.includes('thesis_review_submissions_pkey')) {

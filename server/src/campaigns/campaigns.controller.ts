@@ -26,6 +26,7 @@ import { CreateSupervisionRequestDto } from './dto/create-supervision-request.dt
 import { DecideSupervisionRequestDto } from './dto/decide-supervision-request.dto.js';
 import { ListCampaignsQueryDto } from './dto/list-campaigns-query.dto.js';
 import { ManageCampaignGroupsDto } from './dto/manage-campaign-groups.dto.js';
+import { ReorderSupervisionRequestsDto } from './dto/reorder-supervision-requests.dto.js';
 import { SaveSelectionSessionDto } from './dto/save-selection-session.dto.js';
 import { SubmitSupervisorReviewDto } from './dto/submit-supervisor-review.dto.js';
 import { UpdateCampaignStatusDto } from './dto/update-campaign-status.dto.js';
@@ -155,7 +156,7 @@ export class CampaignsController {
   @Post(':id/requests')
   @Auth('student')
   @ApiOperation({
-    summary: 'Подати заявку науковому керівнику на керівництво роботою',
+    summary: 'Подати заявку науковому керівнику (або додати резервну заявку в пріоритетну чергу)',
   })
   createRequest(
     @Req() req: AuthenticatedRequest,
@@ -165,11 +166,28 @@ export class CampaignsController {
     return this.campaignRequestsService.createRequest(req.user.sub, id, dto);
   }
 
+  @Patch(':id/requests/reorder')
+  @Auth('student')
+  @ApiOperation({
+    summary: 'Змінити порядок пріоритетності резервних заявок студента в черзі',
+  })
+  reorderQueuedRequests(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ReorderSupervisionRequestsDto,
+  ) {
+    return this.campaignRequestsService.reorderQueuedRequests(
+      req.user.sub,
+      id,
+      dto,
+    );
+  }
+
   @Post(':id/requests/:requestId/withdraw')
   @Auth('student')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Відкликати власну активну заявку до наукового керівника',
+    summary: 'Відкликати власну активну заявку або прибрати резервну заявку з черги',
   })
   withdrawRequest(
     @Req() req: AuthenticatedRequest,

@@ -34,6 +34,7 @@ export type ThesisStatus =
     | 'withdrawn';
 
 export type SupervisionRequestStatus =
+    | 'queued'
     | 'pending'
     | 'accepted'
     | 'rejected'
@@ -269,6 +270,9 @@ export interface CampaignSupervisionRequestItem {
     id: number;
     campaignId: number;
     status: SupervisionRequestStatus;
+    priority: number;
+    activatedAt: string | null;
+    statusReason: string | null;
     proposedTitleUk: string | null;
     motivationMessage: string | null;
     supervisorComment: string | null;
@@ -329,6 +333,7 @@ export interface CampaignAnalyticsCriterion {
 export interface CampaignSupervisorAnalyticsItem {
     userId: number;
     reviewsCount: number;
+    overallReviewScore: number | null;
     historicalDefendedCount: number;
     metrics: Record<string, number | null>;
 }
@@ -509,6 +514,17 @@ export async function withdrawSupervisionRequest(
 ): Promise<CampaignWorkspaceResponse> {
     const { data } = await http.post<CampaignWorkspaceResponse>(
         `/campaigns/${campaignId}/requests/${requestId}/withdraw`,
+    );
+    return data;
+}
+
+export async function reorderSupervisionRequests(
+    campaignId: number,
+    requestIds: number[],
+): Promise<CampaignWorkspaceResponse> {
+    const { data } = await http.patch<CampaignWorkspaceResponse>(
+        `/campaigns/${campaignId}/requests/reorder`,
+        { requestIds },
     );
     return data;
 }

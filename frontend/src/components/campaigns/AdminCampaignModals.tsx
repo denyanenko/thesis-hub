@@ -133,7 +133,7 @@ export function EditCampaignModal({
 
         const parsedMaxReq = Number(maxActiveRequests.trim());
         if (!Number.isInteger(parsedMaxReq) || parsedMaxReq < 1 || parsedMaxReq > 20) {
-            setError('Ліміт активних заявок має бути цілим числом від 1 до 20.');
+            setError('Максимум заявок у черзі має бути цілим числом від 1 до 20.');
             return;
         }
 
@@ -225,7 +225,7 @@ export function EditCampaignModal({
                         </Col>
                         <Col md={6}>
                             <Form.Group>
-                                <Form.Label>Макс. активних заявок студента</Form.Label>
+                                <Form.Label>Макс. заявок у черзі студента</Form.Label>
                                 <Form.Control
                                     type="number"
                                     min={1}
@@ -234,6 +234,9 @@ export function EditCampaignModal({
                                     onChange={(e) => setMaxActiveRequests(e.target.value)}
                                     required
                                 />
+                                <Form.Text className="text-muted">
+                                    Довжина пріоритетної черги: 1 активна на розгляді + решта в резерві.
+                                </Form.Text>
                             </Form.Group>
                         </Col>
                     </Row>

@@ -6,6 +6,10 @@ import {
 } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DrizzleDB } from '../database/database.module.js';
+import {
+  REASON_STUDENT_ASSIGNED,
+  REASON_SUPERVISOR_QUOTA_FULL,
+} from './campaign-requests-queue.helper.js';
 import { CampaignRequestsService } from './campaign-requests.service.js';
 import type { CampaignsService } from './campaigns.service.js';
 import type { CampaignWorkspaceResponse } from './campaigns.types.js';
@@ -27,7 +31,10 @@ function createDbMock() {
     const resolved = selectResults.shift() ?? [];
     const builder = {
       from: vi.fn(() => builder),
+      innerJoin: vi.fn(() => builder),
+      leftJoin: vi.fn(() => builder),
       where: vi.fn(() => builder),
+      orderBy: vi.fn(() => builder),
       limit: vi.fn(() => builder),
       then: (
         onFulfilled: (v: unknown) => unknown,
@@ -96,6 +103,55 @@ function createDbMock() {
       transaction,
     },
   };
+}
+
+const sampleUnits = [
+  {
+    id: 20,
+    parentId: 10,
+    unitType: 'department',
+    name: 'Кафедра ІСТ',
+    shortName: 'ІСТ',
+    isActive: true,
+  },
+];
+
+function enqueueAvailabilitySnapshot(
+  enqueueSelect: (...items: unknown[]) => void,
+  options: {
+    defaultQuota?: number | null;
+    overrides?: Array<{
+      supervisorUserId: number;
+      isParticipating: boolean;
+      maxStudents: number | null;
+    }>;
+    theses?: Array<{ supervisorUserId: number }>;
+    supervisors?: Array<{
+      userId: number;
+      orgUnitId: number | null;
+      isActive: boolean;
+    }>;
+  } = {},
+) {
+  enqueueSelect(
+    [
+      {
+        id: 500,
+        status: 'supervisor_selection',
+        orgUnitId: 20,
+        defaultSupervisorQuota:
+          options.defaultQuota !== undefined ? options.defaultQuota : 5,
+      },
+    ],
+    sampleUnits,
+    options.overrides ?? [],
+    options.theses ?? [],
+    options.supervisors ?? [
+      { userId: 200, orgUnitId: 20, isActive: true },
+      { userId: 201, orgUnitId: 20, isActive: true },
+      { userId: 202, orgUnitId: 20, isActive: true },
+    ],
+  );
 }
 
 function makeWorkspace(
@@ -172,6 +228,30 @@ function makeWorkspace(
         assignedCount: 1,
         remainingSlots: 4,
       },
+      {
+        userId: 201,
+        email: 'sup2@kpi.ua',
+        firstName: 'Петро',
+        lastName: 'Шевченко',
+        patronymic: null,
+        accountStatus: 'active',
+        academicDegree: 'д.т.н.',
+        academicTitle: 'професор',
+        position: 'Професор',
+        publicationsCount: 25,
+        priorSupervisedCount: 15,
+        researchInterests: 'ШІ',
+        department: null,
+        isFromSubtree: true,
+        isExternal: false,
+        hasOverride: false,
+        isParticipating: true,
+        overrideMaxStudents: null,
+        effectiveQuota: 5,
+        note: null,
+        assignedCount: 0,
+        remainingSlots: 5,
+      },
     ],
     participants: [],
     excludedStudents: [],
@@ -203,13 +283,12 @@ describe('CampaignRequestsService', () => {
   });
 
   describe('createRequest', () => {
-    it('створює заявку студента до доступного керівника з вільною квотою', async () => {
+    it('створює першу заявку студента зі статусом pending (priority = 1, activatedAt != null)', async () => {
       const ws = makeWorkspace();
       campaignsServiceMock.getWorkspace.mockResolvedValue(ws);
-      dbMock.mocks.enqueueSelect(
-        [], // tx: перевірка існуючої роботи
-        [{ total: 0 }], // tx: кількість активних заявок
-      );
+      dbMock.mocks.enqueueSelect([]); // tx: перевірка існуючої роботи
+      enqueueAvailabilitySnapshot(dbMock.mocks.enqueueSelect);
+      dbMock.mocks.enqueueSelect([]); // tx: поточні активні заявки
 
       await service.createRequest(100, 500, {
         supervisorUserId: 200,
@@ -219,27 +298,99 @@ describe('CampaignRequestsService', () => {
 
       expect(dbMock.mocks.transaction).toHaveBeenCalledTimes(1);
       expect(dbMock.mocks.execute).toHaveBeenCalledTimes(1);
-      expect(dbMock.mocks.insertedValues[0]).toEqual({
+      expect(dbMock.mocks.insertedValues[0]).toMatchObject({
         campaignId: 500,
         studentUserId: 100,
         supervisorUserId: 200,
         status: 'pending',
+        priority: 1,
         proposedTitleUk: 'Система вибору керівника',
         motivationMessage: 'Цікавлюся темою',
       });
+      expect(
+        (dbMock.mocks.insertedValues[0] as { activatedAt: string | null })
+          .activatedAt,
+      ).toEqual(expect.any(String));
       expect(campaignsServiceMock.getWorkspace).toHaveBeenCalledTimes(2);
     });
 
-    it('забороняє подавати заявку, якщо досягнуто ліміт maxActiveRequests', async () => {
+    it('додає другу заявку в чергу (status = queued, priority = 2, activatedAt = null), якщо вже є pending-заявка', async () => {
       const ws = makeWorkspace({
         myRequests: [
           {
             id: 1,
             campaignId: 500,
             status: 'pending',
+            priority: 1,
             proposedTitleUk: null,
             motivationMessage: null,
             supervisorComment: null,
+            statusReason: null,
+            activatedAt: '2025-09-10T00:00:00.000Z',
+            decidedAt: null,
+            createdAt: '2025-09-10T00:00:00.000Z',
+            updatedAt: '2025-09-10T00:00:00.000Z',
+            student: {
+              userId: 100,
+              firstName: 'Олена',
+              lastName: 'Мельник',
+              patronymic: null,
+              email: 's@kpi.ua',
+              studentNumber: 'КВ1',
+              groupName: 'ІС-21',
+            },
+            supervisor: {
+              userId: 200,
+              firstName: 'Іван',
+              lastName: 'Коваленко',
+              patronymic: null,
+              email: 'sup@kpi.ua',
+              academicDegree: null,
+              academicTitle: null,
+              position: null,
+              departmentName: null,
+              departmentShortName: null,
+            },
+          },
+        ],
+      });
+      campaignsServiceMock.getWorkspace.mockResolvedValue(ws);
+      dbMock.mocks.enqueueSelect([]); // tx: перевірка існуючої роботи
+      enqueueAvailabilitySnapshot(dbMock.mocks.enqueueSelect);
+      dbMock.mocks.enqueueSelect([
+        { id: 1, status: 'pending', priority: 1, supervisorUserId: 200 },
+      ]); // tx: поточні активні заявки
+
+      await service.createRequest(100, 500, {
+        supervisorUserId: 201,
+        proposedTitleUk: 'Резервна тема',
+      });
+
+      expect(dbMock.mocks.insertedValues[0]).toEqual({
+        campaignId: 500,
+        studentUserId: 100,
+        supervisorUserId: 201,
+        status: 'queued',
+        priority: 2,
+        activatedAt: null,
+        proposedTitleUk: 'Резервна тема',
+        motivationMessage: null,
+      });
+    });
+
+    it('забороняє подавати заявку, якщо досягнуто ліміт maxActiveRequests (pending + queued)', async () => {
+      const ws = makeWorkspace({
+        myRequests: [
+          {
+            id: 1,
+            campaignId: 500,
+            status: 'pending',
+            priority: 1,
+            proposedTitleUk: null,
+            motivationMessage: null,
+            supervisorComment: null,
+            statusReason: null,
+            activatedAt: '2025-09-10T00:00:00.000Z',
             decidedAt: null,
             createdAt: '2025-09-10T00:00:00.000Z',
             updatedAt: '2025-09-10T00:00:00.000Z',
@@ -268,10 +419,13 @@ describe('CampaignRequestsService', () => {
           {
             id: 2,
             campaignId: 500,
-            status: 'pending',
+            status: 'queued',
+            priority: 2,
             proposedTitleUk: null,
             motivationMessage: null,
             supervisorComment: null,
+            statusReason: null,
+            activatedAt: null,
             decidedAt: null,
             createdAt: '2025-09-11T00:00:00.000Z',
             updatedAt: '2025-09-11T00:00:00.000Z',
@@ -327,15 +481,44 @@ describe('CampaignRequestsService', () => {
   });
 
   describe('withdrawRequest', () => {
-    it('відкликає активну заявку студента', async () => {
+    it('при відкликанні активної pending-заявки автоматично просуває #2 у pending та перенумеровує #3 у #2', async () => {
       campaignsServiceMock.getWorkspace.mockResolvedValue(makeWorkspace());
+      dbMock.mocks.enqueueSelect(
+        // завантаження самої заявки у tx
+        [
+          {
+            id: 10,
+            campaignId: 500,
+            studentUserId: 100,
+            supervisorUserId: 200,
+            status: 'pending',
+            priority: 1,
+          },
+        ],
+        // promoteNextQueuedRequestForStudent: перевірка theses
+        [],
+        // перевірка чи є інший pending
+        [],
+        // список queued-заявок студента
+        [
+          { id: 11, supervisorUserId: 201, priority: 2 },
+          { id: 12, supervisorUserId: 202, priority: 3 },
+        ],
+      );
+      enqueueAvailabilitySnapshot(dbMock.mocks.enqueueSelect);
+      // renumberActiveQueueForStudent після просування #11
       dbMock.mocks.enqueueSelect([
         {
-          id: 10,
-          campaignId: 500,
-          studentUserId: 100,
-          supervisorUserId: 200,
+          id: 11,
           status: 'pending',
+          priority: 1,
+          createdAt: '2025-09-11T00:00:00.000Z',
+        },
+        {
+          id: 12,
+          status: 'queued',
+          priority: 3,
+          createdAt: '2025-09-12T00:00:00.000Z',
         },
       ]);
       dbMock.mocks.enqueueUpdateReturning([{ id: 10 }]);
@@ -345,6 +528,55 @@ describe('CampaignRequestsService', () => {
       expect(dbMock.mocks.updatedSets[0]).toMatchObject({
         status: 'withdrawn',
       });
+      expect(dbMock.mocks.updatedSets[1]).toMatchObject({
+        status: 'pending',
+        priority: 1,
+        statusReason: null,
+      });
+      expect(
+        (dbMock.mocks.updatedSets[1] as { activatedAt: string }).activatedAt,
+      ).toEqual(expect.any(String));
+      expect(dbMock.mocks.updatedSets[2]).toEqual({ priority: 2 });
+    });
+
+    it('при видаленні резервної queued-заявки лише зсуває пріоритети без просування', async () => {
+      campaignsServiceMock.getWorkspace.mockResolvedValue(makeWorkspace());
+      dbMock.mocks.enqueueSelect(
+        [
+          {
+            id: 11,
+            campaignId: 500,
+            studentUserId: 100,
+            supervisorUserId: 201,
+            status: 'queued',
+            priority: 2,
+          },
+        ],
+        // renumberActiveQueueForStudent
+        [
+          {
+            id: 10,
+            status: 'pending',
+            priority: 1,
+            createdAt: '2025-09-10T00:00:00.000Z',
+          },
+          {
+            id: 12,
+            status: 'queued',
+            priority: 3,
+            createdAt: '2025-09-12T00:00:00.000Z',
+          },
+        ],
+      );
+      dbMock.mocks.enqueueUpdateReturning([{ id: 11 }]);
+
+      await service.withdrawRequest(100, 500, 11);
+
+      expect(dbMock.mocks.updatedSets[0]).toMatchObject({
+        status: 'withdrawn',
+      });
+      expect(dbMock.mocks.updatedSets[1]).toEqual({ priority: 2 });
+      expect(dbMock.mocks.updatedSets).toHaveLength(2);
     });
 
     it('кидає NotFoundException для чужої або неіснуючої заявки', async () => {
@@ -357,23 +589,57 @@ describe('CampaignRequestsService', () => {
     });
   });
 
+  describe('reorderQueuedRequests', () => {
+    it('оновлює пріоритети резервних заявок у черзі (починаючи з #2)', async () => {
+      campaignsServiceMock.getWorkspace.mockResolvedValue(makeWorkspace());
+      dbMock.mocks.enqueueSelect([
+        { id: 10, status: 'pending', priority: 1 },
+        { id: 11, status: 'queued', priority: 2 },
+        { id: 12, status: 'queued', priority: 3 },
+      ]);
+
+      await service.reorderQueuedRequests(100, 500, {
+        requestIds: [12, 11],
+      });
+
+      expect(dbMock.mocks.updatedSets).toEqual([
+        { priority: 2 },
+        { priority: 3 },
+      ]);
+    });
+
+    it('відхиляє перевпорядкування, якщо список ID не відповідає поточним queued-заявкам', async () => {
+      campaignsServiceMock.getWorkspace.mockResolvedValue(makeWorkspace());
+      dbMock.mocks.enqueueSelect([
+        { id: 10, status: 'pending', priority: 1 },
+        { id: 11, status: 'queued', priority: 2 },
+      ]);
+
+      await expect(
+        service.reorderQueuedRequests(100, 500, { requestIds: [11, 99] }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
   describe('decideRequest', () => {
-    it('приймає заявку в транзакції, автоматично скасовує інші pending-заявки та створює запис theses', async () => {
-      const supWs = makeWorkspace({
+    const supervisorWs = () =>
+      makeWorkspace({
         viewerRole: 'supervisor',
         uiMode: 'supervisor_selection',
         mySupervisor: {
           isParticipating: true,
           isExternal: false,
           overrideMaxStudents: null,
-          effectiveQuota: 5,
+          effectiveQuota: 2,
           note: null,
           assignedCount: 1,
-          remainingSlots: 4,
+          remainingSlots: 1,
           canEditQuota: true,
         },
       });
-      campaignsServiceMock.getWorkspace.mockResolvedValue(supWs);
+
+    it('приймає заявку, вичерпує квоту, скасовує чергу студента та автоматично просуває черги інших студентів цього керівника', async () => {
+      campaignsServiceMock.getWorkspace.mockResolvedValue(supervisorWs());
       dbMock.mocks.enqueueSelect(
         // завантаження заявки
         [
@@ -386,12 +652,41 @@ describe('CampaignRequestsService', () => {
             proposedTitleUk: 'Тема роботи',
           },
         ],
-        // tx: перевірка існуючої роботи студента
+        // tx: перевірка існуючої роботи студента 100
         [],
-        // tx: підрахунок закріплених робіт керівника
-        [{ total: 1 }],
-        // tx: groupId студента
+      );
+      // tx: перевірка доступності керівника 200 (квота 2, зайнято 1 -> ще 1 вільне місце)
+      enqueueAvailabilitySnapshot(dbMock.mocks.enqueueSelect, {
+        defaultQuota: 2,
+        theses: [{ supervisorUserId: 200 }],
+      });
+      dbMock.mocks.enqueueSelect(
+        // tx: groupId студента 100
         [{ groupId: 301 }],
+      );
+      // tx: expirePendingForUnavailableSupervisors після вставки theses (тепер у 200 зайнято 2 з 2)
+      enqueueAvailabilitySnapshot(dbMock.mocks.enqueueSelect, {
+        defaultQuota: 2,
+        theses: [{ supervisorUserId: 200 }, { supervisorUserId: 200 }],
+      });
+      dbMock.mocks.enqueueSelect(
+        // інші pending-заявки до керівника 200 (від студента 101)
+        [{ id: 20, studentUserId: 101, supervisorUserId: 200 }],
+        // promoteNextQueuedRequestForStudent(101): перевірка theses
+        [],
+        // перевірка pending для 101
+        [],
+        // queued-заявки студента 101 -> керівник 201 (вільний)
+        [{ id: 21, supervisorUserId: 201, priority: 2 }],
+        // renumberActiveQueueForStudent(101)
+        [
+          {
+            id: 21,
+            status: 'pending',
+            priority: 1,
+            createdAt: '2025-09-12T00:00:00.000Z',
+          },
+        ],
       );
       dbMock.mocks.enqueueUpdateReturning([{ id: 10 }]);
 
@@ -401,13 +696,13 @@ describe('CampaignRequestsService', () => {
       });
 
       expect(dbMock.mocks.transaction).toHaveBeenCalledTimes(1);
-      expect(dbMock.mocks.execute).toHaveBeenCalledTimes(1);
       expect(dbMock.mocks.updatedSets[0]).toMatchObject({
         status: 'accepted',
         supervisorComment: 'Вітаю в команді!',
       });
       expect(dbMock.mocks.updatedSets[1]).toMatchObject({
         status: 'expired',
+        statusReason: REASON_STUDENT_ASSIGNED,
       });
       expect(dbMock.mocks.insertedValues[0]).toEqual({
         campaignId: 500,
@@ -418,24 +713,20 @@ describe('CampaignRequestsService', () => {
         titleUk: 'Тема роботи',
         titleEn: null,
       });
+      // Інший студент 101: заявка #20 до 200 скасована через квоту, #21 до 201 просунута в pending
+      expect(dbMock.mocks.updatedSets[2]).toMatchObject({
+        status: 'expired',
+        statusReason: REASON_SUPERVISOR_QUOTA_FULL,
+      });
+      expect(dbMock.mocks.updatedSets[3]).toMatchObject({
+        status: 'pending',
+        priority: 1,
+        statusReason: null,
+      });
     });
 
     it('відхиляє прийняття заявки, якщо квоту керівника вже вичерпано', async () => {
-      const supWs = makeWorkspace({
-        viewerRole: 'supervisor',
-        uiMode: 'supervisor_selection',
-        mySupervisor: {
-          isParticipating: true,
-          isExternal: false,
-          overrideMaxStudents: null,
-          effectiveQuota: 2,
-          note: null,
-          assignedCount: 2,
-          remainingSlots: 0,
-          canEditQuota: true,
-        },
-      });
-      campaignsServiceMock.getWorkspace.mockResolvedValue(supWs);
+      campaignsServiceMock.getWorkspace.mockResolvedValue(supervisorWs());
       dbMock.mocks.enqueueSelect(
         [
           {
@@ -448,8 +739,11 @@ describe('CampaignRequestsService', () => {
           },
         ],
         [], // немає роботи в студента
-        [{ total: 2 }], // квота вичерпана
       );
+      enqueueAvailabilitySnapshot(dbMock.mocks.enqueueSelect, {
+        defaultQuota: 2,
+        theses: [{ supervisorUserId: 200 }, { supervisorUserId: 200 }],
+      });
 
       await expect(
         service.decideRequest(200, 500, 10, { decision: 'accept' }),
@@ -489,30 +783,59 @@ describe('CampaignRequestsService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
-    it('відхиляє заявку з коментарем керівника без створення запису theses', async () => {
-      const supWs = makeWorkspace({
-        viewerRole: 'supervisor',
-        uiMode: 'supervisor_selection',
-        mySupervisor: {
-          isParticipating: true,
-          isExternal: false,
-          overrideMaxStudents: null,
-          effectiveQuota: 5,
-          note: null,
-          assignedCount: 1,
-          remainingSlots: 4,
-          canEditQuota: true,
-        },
-      });
-      campaignsServiceMock.getWorkspace.mockResolvedValue(supWs);
+    it('не дозволяє керівнику розглядати заявку, яка ще перебуває у статусі queued', async () => {
+      campaignsServiceMock.getWorkspace.mockResolvedValue(supervisorWs());
       dbMock.mocks.enqueueSelect([
         {
-          id: 10,
+          id: 15,
           campaignId: 500,
           studentUserId: 100,
           supervisorUserId: 200,
-          status: 'pending',
+          status: 'queued',
           proposedTitleUk: null,
+        },
+      ]);
+
+      await expect(
+        service.decideRequest(200, 500, 15, { decision: 'accept' }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('при відхиленні заявки пропускає заповненого резервного керівника (#2) і просуває доступного (#3)', async () => {
+      campaignsServiceMock.getWorkspace.mockResolvedValue(supervisorWs());
+      dbMock.mocks.enqueueSelect(
+        // завантаження заявки #10
+        [
+          {
+            id: 10,
+            campaignId: 500,
+            studentUserId: 100,
+            supervisorUserId: 200,
+            status: 'pending',
+            proposedTitleUk: null,
+          },
+        ],
+        // promoteNextQueuedRequestForStudent: перевірка theses
+        [],
+        // перевірка pending
+        [],
+        // queued-заявки: #11 (до 201 — квота заповнена) та #12 (до 202 — вільний)
+        [
+          { id: 11, supervisorUserId: 201, priority: 2 },
+          { id: 12, supervisorUserId: 202, priority: 3 },
+        ],
+      );
+      enqueueAvailabilitySnapshot(dbMock.mocks.enqueueSelect, {
+        defaultQuota: 1,
+        theses: [{ supervisorUserId: 201 }], // 201 заповнений (1/1), 202 вільний (0/1)
+      });
+      // renumberActiveQueueForStudent
+      dbMock.mocks.enqueueSelect([
+        {
+          id: 12,
+          status: 'pending',
+          priority: 1,
+          createdAt: '2025-09-12T00:00:00.000Z',
         },
       ]);
       dbMock.mocks.enqueueUpdateReturning([{ id: 10 }]);
@@ -522,10 +845,19 @@ describe('CampaignRequestsService', () => {
         comment: 'Тема поза моїм профілем',
       });
 
-      expect(dbMock.mocks.transaction).not.toHaveBeenCalled();
+      expect(dbMock.mocks.transaction).toHaveBeenCalledTimes(1);
       expect(dbMock.mocks.updatedSets[0]).toMatchObject({
         status: 'rejected',
         supervisorComment: 'Тема поза моїм профілем',
+      });
+      expect(dbMock.mocks.updatedSets[1]).toMatchObject({
+        status: 'expired',
+        statusReason: REASON_SUPERVISOR_QUOTA_FULL,
+      });
+      expect(dbMock.mocks.updatedSets[2]).toMatchObject({
+        status: 'pending',
+        priority: 1,
+        statusReason: null,
       });
     });
   });

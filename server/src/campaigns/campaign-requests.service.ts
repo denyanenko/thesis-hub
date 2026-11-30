@@ -7,22 +7,29 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '../database/database.module.js';
 import {
   students,
   supervisionRequests,
   theses,
 } from '../database/schema.js';
+import {
+  acquireCampaignQueueLock,
+  expirePendingForUnavailableSupervisors,
+  expireStudentActiveRequests,
+  loadCampaignAvailabilitySnapshot,
+  promoteNextQueuedRequestForStudent,
+  REASON_STUDENT_ASSIGNED,
+  REASON_SUPERVISOR_UNAVAILABLE,
+  renumberActiveQueueForStudent,
+} from './campaign-requests-queue.helper.js';
 import { mapCampaignPgError } from './campaigns.helpers.js';
 import { CampaignsService } from './campaigns.service.js';
 import type { CampaignWorkspaceResponse } from './campaigns.types.js';
 import type { CreateSupervisionRequestDto } from './dto/create-supervision-request.dto.js';
 import type { DecideSupervisionRequestDto } from './dto/decide-supervision-request.dto.js';
-
-// Простори імен для pg_advisory_xact_lock (запобігають race condition у READ COMMITTED)
-const LOCK_NS_STUDENT_REQUEST = 7101;
-const LOCK_NS_SUPERVISOR_QUOTA = 7102;
+import type { ReorderSupervisionRequestsDto } from './dto/reorder-supervision-requests.dto.js';
 
 @Injectable()
 export class CampaignRequestsService {
@@ -55,7 +62,7 @@ export class CampaignRequestsService {
     }
 
     const activeRequests = workspace.myRequests.filter(
-      (req) => req.status === 'pending',
+      (req) => req.status === 'pending' || req.status === 'queued',
     );
 
     if (
@@ -64,13 +71,13 @@ export class CampaignRequestsService {
       )
     ) {
       throw new ConflictException(
-        'Ви вже надіслали активну заявку цьому науковому керівнику',
+        'Цього наукового керівника вже додано до вашої черги заявок',
       );
     }
 
     if (activeRequests.length >= workspace.campaign.maxActiveRequests) {
       throw new ConflictException(
-        `Ви вже досягли ліміту активних заявок (${workspace.campaign.maxActiveRequests}). Відкличте одну з поточних заявок, щоб подати нову.`,
+        `Ви вже досягли ліміту заявок у черзі (${workspace.campaign.maxActiveRequests}). Відкличте або приберіть одну з поточних заявок, щоб додати нову.`,
       );
     }
 
@@ -89,12 +96,11 @@ export class CampaignRequestsService {
       );
     }
 
+    const nowIso = new Date().toISOString();
+
     try {
       await this.db.transaction(async (tx) => {
-        // Серіалізуємо паралельні спроби подачі заявок одним студентом
-        await tx.execute(
-          sql`SELECT pg_advisory_xact_lock(${LOCK_NS_STUDENT_REQUEST}, ${studentUserId})`,
-        );
+        await acquireCampaignQueueLock(tx, campaignId);
 
         const [existingThesis] = await tx
           .select({ id: theses.id })
@@ -113,34 +119,82 @@ export class CampaignRequestsService {
           );
         }
 
-        const [pendingCountRow] = await tx
-          .select({ total: sql<number>`count(*)::int` })
+        const snapshot = await loadCampaignAvailabilitySnapshot(tx, campaignId);
+        if (!snapshot || snapshot.campaignStatus !== 'supervisor_selection') {
+          throw new ConflictException(
+            'Подавати заявки можна лише на етапі «Вибір керівника»',
+          );
+        }
+
+        const supAvailability = snapshot.supervisors.get(supervisor.userId);
+        if (!supAvailability || !supAvailability.canAcceptRequests) {
+          throw new ConflictException(
+            supAvailability?.unavailableReason ?? REASON_SUPERVISOR_UNAVAILABLE,
+          );
+        }
+
+        const currentActive = await tx
+          .select({
+            id: supervisionRequests.id,
+            status: supervisionRequests.status,
+            priority: supervisionRequests.priority,
+            supervisorUserId: supervisionRequests.supervisorUserId,
+          })
           .from(supervisionRequests)
           .where(
             and(
               eq(supervisionRequests.campaignId, campaignId),
               eq(supervisionRequests.studentUserId, studentUserId),
-              eq(supervisionRequests.status, 'pending'),
+              inArray(supervisionRequests.status, ['pending', 'queued']),
             ),
-          );
+          )
+          .orderBy(asc(supervisionRequests.priority), asc(supervisionRequests.id));
 
         if (
-          Number(pendingCountRow?.total ?? 0) >=
-          workspace.campaign.maxActiveRequests
+          currentActive.some(
+            (req) => req.supervisorUserId === supervisor.userId,
+          )
         ) {
           throw new ConflictException(
-            `Ви вже досягли ліміту активних заявок (${workspace.campaign.maxActiveRequests}). Відкличте одну з поточних заявок, щоб подати нову.`,
+            'Цього наукового керівника вже додано до вашої черги заявок',
           );
         }
 
-        await tx.insert(supervisionRequests).values({
-          campaignId,
-          studentUserId,
-          supervisorUserId: supervisor.userId,
-          status: 'pending',
-          proposedTitleUk: dto.proposedTitleUk ?? null,
-          motivationMessage: dto.motivationMessage ?? null,
-        });
+        if (currentActive.length >= workspace.campaign.maxActiveRequests) {
+          throw new ConflictException(
+            `Ви вже досягли ліміту заявок у черзі (${workspace.campaign.maxActiveRequests}). Відкличте або приберіть одну з поточних заявок, щоб додати нову.`,
+          );
+        }
+
+        const hasPending = currentActive.some((r) => r.status === 'pending');
+
+        if (!hasPending) {
+          await tx.insert(supervisionRequests).values({
+            campaignId,
+            studentUserId,
+            supervisorUserId: supervisor.userId,
+            status: 'pending',
+            priority: 1,
+            activatedAt: nowIso,
+            proposedTitleUk: dto.proposedTitleUk ?? null,
+            motivationMessage: dto.motivationMessage ?? null,
+          });
+        } else {
+          const maxPriority = currentActive.reduce(
+            (max, item) => Math.max(max, item.priority),
+            currentActive.length,
+          );
+          await tx.insert(supervisionRequests).values({
+            campaignId,
+            studentUserId,
+            supervisorUserId: supervisor.userId,
+            status: 'queued',
+            priority: maxPriority + 1,
+            activatedAt: null,
+            proposedTitleUk: dto.proposedTitleUk ?? null,
+            motivationMessage: dto.motivationMessage ?? null,
+          });
+        }
       });
     } catch (err) {
       if (err instanceof HttpException) throw err;
@@ -165,48 +219,143 @@ export class CampaignRequestsService {
       'student',
     );
 
-    const [existing] = await this.db
-      .select()
-      .from(supervisionRequests)
-      .where(
-        and(
-          eq(supervisionRequests.id, requestId),
-          eq(supervisionRequests.campaignId, campaignId),
-          eq(supervisionRequests.studentUserId, studentUserId),
-        ),
-      )
-      .limit(1);
+    const nowIso = new Date().toISOString();
 
-    if (!existing) {
-      throw new NotFoundException('Заявку не знайдено');
+    try {
+      await this.db.transaction(async (tx) => {
+        await acquireCampaignQueueLock(tx, campaignId);
+
+        const [existing] = await tx
+          .select()
+          .from(supervisionRequests)
+          .where(
+            and(
+              eq(supervisionRequests.id, requestId),
+              eq(supervisionRequests.campaignId, campaignId),
+              eq(supervisionRequests.studentUserId, studentUserId),
+            ),
+          )
+          .limit(1);
+
+        if (!existing) {
+          throw new NotFoundException('Заявку не знайдено');
+        }
+
+        if (existing.status !== 'pending' && existing.status !== 'queued') {
+          throw new ConflictException(
+            'Відкликати можна лише активну заявку або заявку в черзі',
+          );
+        }
+
+        const updated = await tx
+          .update(supervisionRequests)
+          .set({
+            status: 'withdrawn',
+            decidedAt: nowIso,
+          })
+          .where(
+            and(
+              eq(supervisionRequests.id, existing.id),
+              inArray(supervisionRequests.status, ['pending', 'queued']),
+            ),
+          )
+          .returning({ id: supervisionRequests.id });
+
+        if (updated.length === 0) {
+          throw new ConflictException(
+            'Статус заявки вже змінився. Оновіть сторінку та перевірте актуальний стан.',
+          );
+        }
+
+        if (existing.status === 'pending') {
+          await promoteNextQueuedRequestForStudent(
+            tx,
+            campaignId,
+            studentUserId,
+            nowIso,
+          );
+        } else {
+          await renumberActiveQueueForStudent(tx, campaignId, studentUserId);
+        }
+      });
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      mapCampaignPgError(err);
     }
 
-    if (existing.status !== 'pending') {
+    return this.campaignsService.getWorkspace(
+      campaignId,
+      studentUserId,
+      'student',
+    );
+  }
+
+  async reorderQueuedRequests(
+    studentUserId: number,
+    campaignId: number,
+    dto: ReorderSupervisionRequestsDto,
+  ): Promise<CampaignWorkspaceResponse> {
+    const workspace = await this.campaignsService.getWorkspace(
+      campaignId,
+      studentUserId,
+      'student',
+    );
+
+    if (workspace.campaign.status !== 'supervisor_selection') {
       throw new ConflictException(
-        'Відкликати можна лише заявку, що очікує розгляду',
+        'Змінювати порядок черги заявок можна лише на етапі «Вибір керівника»',
+      );
+    }
+
+    if (workspace.myThesis) {
+      throw new ConflictException(
+        'За вами вже закріплено наукового керівника в цій кампанії',
       );
     }
 
     try {
-      const updated = await this.db
-        .update(supervisionRequests)
-        .set({
-          status: 'withdrawn',
-          decidedAt: new Date().toISOString(),
-        })
-        .where(
-          and(
-            eq(supervisionRequests.id, existing.id),
-            eq(supervisionRequests.status, 'pending'),
-          ),
-        )
-        .returning({ id: supervisionRequests.id });
+      await this.db.transaction(async (tx) => {
+        await acquireCampaignQueueLock(tx, campaignId);
 
-      if (updated.length === 0) {
-        throw new ConflictException(
-          'Статус заявки вже змінився. Оновіть сторінку та перевірте актуальний стан.',
-        );
-      }
+        const activeRows = await tx
+          .select({
+            id: supervisionRequests.id,
+            status: supervisionRequests.status,
+            priority: supervisionRequests.priority,
+          })
+          .from(supervisionRequests)
+          .where(
+            and(
+              eq(supervisionRequests.campaignId, campaignId),
+              eq(supervisionRequests.studentUserId, studentUserId),
+              inArray(supervisionRequests.status, ['pending', 'queued']),
+            ),
+          )
+          .orderBy(asc(supervisionRequests.priority), asc(supervisionRequests.id));
+
+        const hasPending = activeRows.some((r) => r.status === 'pending');
+        const queuedRows = activeRows.filter((r) => r.status === 'queued');
+        const queuedIdSet = new Set(queuedRows.map((r) => r.id));
+
+        if (
+          queuedRows.length !== dto.requestIds.length ||
+          dto.requestIds.some((id) => !queuedIdSet.has(id))
+        ) {
+          throw new BadRequestException(
+            'Список заявок для зміни пріоритету не відповідає поточній черзі. Оновіть сторінку та спробуйте ще раз.',
+          );
+        }
+
+        const basePriority = hasPending ? 2 : 1;
+        for (let i = 0; i < dto.requestIds.length; i += 1) {
+          const reqId = dto.requestIds[i];
+          const desiredPriority = basePriority + i;
+          await tx
+            .update(supervisionRequests)
+            .set({ priority: desiredPriority })
+            .where(eq(supervisionRequests.id, reqId));
+        }
+      });
     } catch (err) {
       if (err instanceof HttpException) throw err;
       mapCampaignPgError(err);
@@ -249,7 +398,7 @@ export class CampaignRequestsService {
       )
       .limit(1);
 
-    if (!existing) {
+    if (!existing || existing.status === 'queued') {
       throw new NotFoundException('Заявку не знайдено');
     }
 
@@ -261,26 +410,37 @@ export class CampaignRequestsService {
 
     if (dto.decision === 'reject') {
       try {
-        const updated = await this.db
-          .update(supervisionRequests)
-          .set({
-            status: 'rejected',
-            supervisorComment: dto.comment ?? null,
-            decidedAt: nowIso,
-          })
-          .where(
-            and(
-              eq(supervisionRequests.id, existing.id),
-              eq(supervisionRequests.status, 'pending'),
-            ),
-          )
-          .returning({ id: supervisionRequests.id });
+        await this.db.transaction(async (tx) => {
+          await acquireCampaignQueueLock(tx, campaignId);
 
-        if (updated.length === 0) {
-          throw new ConflictException(
-            'Статус заявки вже змінився. Оновіть сторінку та перевірте актуальний стан.',
+          const updated = await tx
+            .update(supervisionRequests)
+            .set({
+              status: 'rejected',
+              supervisorComment: dto.comment ?? null,
+              decidedAt: nowIso,
+            })
+            .where(
+              and(
+                eq(supervisionRequests.id, existing.id),
+                eq(supervisionRequests.status, 'pending'),
+              ),
+            )
+            .returning({ id: supervisionRequests.id });
+
+          if (updated.length === 0) {
+            throw new ConflictException(
+              'Статус заявки вже змінився. Оновіть сторінку та перевірте актуальний стан.',
+            );
+          }
+
+          await promoteNextQueuedRequestForStudent(
+            tx,
+            campaignId,
+            existing.studentUserId,
+            nowIso,
           );
-        }
+        });
       } catch (err) {
         if (err instanceof HttpException) throw err;
         mapCampaignPgError(err);
@@ -299,14 +459,9 @@ export class CampaignRequestsService {
       );
     }
 
-    const effectiveQuota = workspace.mySupervisor.effectiveQuota;
-
     try {
       await this.db.transaction(async (tx) => {
-        // Серіалізуємо паралельне прийняття заявок одним керівником, щоб не перевищити квоту
-        await tx.execute(
-          sql`SELECT pg_advisory_xact_lock(${LOCK_NS_SUPERVISOR_QUOTA}, ${supervisorUserId})`,
-        );
+        await acquireCampaignQueueLock(tx, campaignId);
 
         const [existingThesis] = await tx
           .select({ id: theses.id })
@@ -325,23 +480,27 @@ export class CampaignRequestsService {
           );
         }
 
-        if (effectiveQuota !== null) {
-          const [assignedRow] = await tx
-            .select({ total: sql<number>`count(*)::int` })
-            .from(theses)
-            .where(
-              and(
-                eq(theses.campaignId, campaignId),
-                eq(theses.supervisorUserId, supervisorUserId),
-                ne(theses.status, 'withdrawn'),
-              ),
-            );
+        const snapshot = await loadCampaignAvailabilitySnapshot(tx, campaignId);
+        if (!snapshot || snapshot.campaignStatus !== 'supervisor_selection') {
+          throw new ConflictException(
+            'Розглядати заявки можна лише на етапі «Вибір керівника»',
+          );
+        }
 
-          if (Number(assignedRow?.total ?? 0) >= effectiveQuota) {
-            throw new ConflictException(
-              `Вашу квоту (${effectiveQuota}) вже вичерпано. Збільште квоту або зверніться до адміністратора.`,
-            );
-          }
+        const myAvail = snapshot.supervisors.get(supervisorUserId);
+        if (!myAvail || !myAvail.isParticipating || !myAvail.isActiveAccount) {
+          throw new ForbiddenException(
+            'Ваша участь у цій кампанії вимкнена адміністратором — прийняття заявок недоступне',
+          );
+        }
+
+        if (
+          myAvail.effectiveQuota !== null &&
+          myAvail.assignedCount >= myAvail.effectiveQuota
+        ) {
+          throw new ConflictException(
+            `Вашу квоту (${myAvail.effectiveQuota}) вже вичерпано. Збільште квоту або зверніться до адміністратора.`,
+          );
         }
 
         const accepted = await tx
@@ -365,20 +524,14 @@ export class CampaignRequestsService {
           );
         }
 
-        await tx
-          .update(supervisionRequests)
-          .set({
-            status: 'expired',
-            decidedAt: nowIso,
-          })
-          .where(
-            and(
-              eq(supervisionRequests.campaignId, campaignId),
-              eq(supervisionRequests.studentUserId, existing.studentUserId),
-              eq(supervisionRequests.status, 'pending'),
-              ne(supervisionRequests.id, existing.id),
-            ),
-          );
+        await expireStudentActiveRequests(
+          tx,
+          campaignId,
+          existing.studentUserId,
+          nowIso,
+          REASON_STUDENT_ASSIGNED,
+          existing.id,
+        );
 
         const [studentRow] = await tx
           .select({ groupId: students.groupId })
@@ -395,6 +548,15 @@ export class CampaignRequestsService {
           titleUk: existing.proposedTitleUk ?? null,
           titleEn: null,
         });
+
+        // Якщо цим прийняттям керівник вичерпав свою квоту — скасовуємо решту його
+        // pending-заявок від інших студентів та автоматично просуваємо їхні черги.
+        await expirePendingForUnavailableSupervisors(
+          tx,
+          campaignId,
+          [supervisorUserId],
+          nowIso,
+        );
       });
     } catch (err) {
       if (err instanceof HttpException) throw err;

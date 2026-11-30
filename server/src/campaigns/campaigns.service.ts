@@ -28,6 +28,13 @@ import { OrgScopeService } from '../org-units/org-scope.service.js';
 import type { AdminActor } from '../org-units/org-units.types.js';
 import type { UserRole } from '../users/users.types.js';
 import {
+  acquireCampaignQueueLock,
+  expirePendingForUnavailableSupervisors,
+  expireStudentActiveRequests,
+  REASON_STUDENT_ASSIGNED,
+  REASON_STUDENT_EXCLUDED,
+} from './campaign-requests-queue.helper.js';
+import {
   buildCampaignWorkspace,
   hydrateCampaignListItems,
   type CampaignRow,
@@ -666,11 +673,31 @@ export class CampaignsService {
     }
 
     if (Object.keys(patch).length > 0) {
+      const shouldCascadeQuotas =
+        dto.defaultSupervisorQuota !== undefined &&
+        campaign.status === 'supervisor_selection';
       try {
-        await this.db
-          .update(thesisCampaigns)
-          .set(patch)
-          .where(eq(thesisCampaigns.id, campaign.id));
+        if (shouldCascadeQuotas) {
+          const nowIso = new Date().toISOString();
+          await this.db.transaction(async (tx) => {
+            await acquireCampaignQueueLock(tx, campaign.id);
+            await tx
+              .update(thesisCampaigns)
+              .set(patch)
+              .where(eq(thesisCampaigns.id, campaign.id));
+            await expirePendingForUnavailableSupervisors(
+              tx,
+              campaign.id,
+              null,
+              nowIso,
+            );
+          });
+        } else {
+          await this.db
+            .update(thesisCampaigns)
+            .set(patch)
+            .where(eq(thesisCampaigns.id, campaign.id));
+        }
       } catch (err) {
         mapCampaignPgError(err);
       }
@@ -870,24 +897,57 @@ export class CampaignsService {
     }
 
     try {
-      await this.db
-        .insert(campaignStudentOverrides)
-        .values({
-          campaignId: campaign.id,
-          studentUserId,
-          overrideType: dto.overrideType,
-          reason: dto.reason ?? null,
-        })
-        .onConflictDoUpdate({
-          target: [
-            campaignStudentOverrides.campaignId,
-            campaignStudentOverrides.studentUserId,
-          ],
-          set: {
+      if (dto.overrideType === 'exclude') {
+        const nowIso = new Date().toISOString();
+        await this.db.transaction(async (tx) => {
+          await acquireCampaignQueueLock(tx, campaign.id);
+          await tx
+            .insert(campaignStudentOverrides)
+            .values({
+              campaignId: campaign.id,
+              studentUserId,
+              overrideType: dto.overrideType,
+              reason: dto.reason ?? null,
+            })
+            .onConflictDoUpdate({
+              target: [
+                campaignStudentOverrides.campaignId,
+                campaignStudentOverrides.studentUserId,
+              ],
+              set: {
+                overrideType: dto.overrideType,
+                reason: dto.reason ?? null,
+              },
+            });
+
+          await expireStudentActiveRequests(
+            tx,
+            campaign.id,
+            studentUserId,
+            nowIso,
+            REASON_STUDENT_EXCLUDED,
+          );
+        });
+      } else {
+        await this.db
+          .insert(campaignStudentOverrides)
+          .values({
+            campaignId: campaign.id,
+            studentUserId,
             overrideType: dto.overrideType,
             reason: dto.reason ?? null,
-          },
-        });
+          })
+          .onConflictDoUpdate({
+            target: [
+              campaignStudentOverrides.campaignId,
+              campaignStudentOverrides.studentUserId,
+            ],
+            set: {
+              overrideType: dto.overrideType,
+              reason: dto.reason ?? null,
+            },
+          });
+      }
     } catch (err) {
       mapCampaignPgError(err);
     }
@@ -978,25 +1038,57 @@ export class CampaignsService {
       dto.note !== undefined ? dto.note : workspace.mySupervisor.note;
 
     try {
-      await this.db
-        .insert(campaignSupervisors)
-        .values({
-          campaignId: campaign.id,
-          supervisorUserId,
-          isParticipating: true,
-          maxStudents: nextMaxStudents,
-          note: nextNote,
-        })
-        .onConflictDoUpdate({
-          target: [
-            campaignSupervisors.campaignId,
-            campaignSupervisors.supervisorUserId,
-          ],
-          set: {
+      if (campaign.status === 'supervisor_selection') {
+        const nowIso = new Date().toISOString();
+        await this.db.transaction(async (tx) => {
+          await acquireCampaignQueueLock(tx, campaign.id);
+          await tx
+            .insert(campaignSupervisors)
+            .values({
+              campaignId: campaign.id,
+              supervisorUserId,
+              isParticipating: true,
+              maxStudents: nextMaxStudents,
+              note: nextNote,
+            })
+            .onConflictDoUpdate({
+              target: [
+                campaignSupervisors.campaignId,
+                campaignSupervisors.supervisorUserId,
+              ],
+              set: {
+                maxStudents: nextMaxStudents,
+                note: nextNote,
+              },
+            });
+          await expirePendingForUnavailableSupervisors(
+            tx,
+            campaign.id,
+            [supervisorUserId],
+            nowIso,
+          );
+        });
+      } else {
+        await this.db
+          .insert(campaignSupervisors)
+          .values({
+            campaignId: campaign.id,
+            supervisorUserId,
+            isParticipating: true,
             maxStudents: nextMaxStudents,
             note: nextNote,
-          },
-        });
+          })
+          .onConflictDoUpdate({
+            target: [
+              campaignSupervisors.campaignId,
+              campaignSupervisors.supervisorUserId,
+            ],
+            set: {
+              maxStudents: nextMaxStudents,
+              note: nextNote,
+            },
+          });
+      }
     } catch (err) {
       mapCampaignPgError(err);
     }
@@ -1052,26 +1144,59 @@ export class CampaignsService {
       dto.note !== undefined ? dto.note : (existingOverride?.note ?? null);
 
     try {
-      await this.db
-        .insert(campaignSupervisors)
-        .values({
-          campaignId: campaign.id,
-          supervisorUserId,
-          isParticipating: nextIsParticipating,
-          maxStudents: nextMaxStudents,
-          note: nextNote,
-        })
-        .onConflictDoUpdate({
-          target: [
-            campaignSupervisors.campaignId,
-            campaignSupervisors.supervisorUserId,
-          ],
-          set: {
+      if (campaign.status === 'supervisor_selection') {
+        const nowIso = new Date().toISOString();
+        await this.db.transaction(async (tx) => {
+          await acquireCampaignQueueLock(tx, campaign.id);
+          await tx
+            .insert(campaignSupervisors)
+            .values({
+              campaignId: campaign.id,
+              supervisorUserId,
+              isParticipating: nextIsParticipating,
+              maxStudents: nextMaxStudents,
+              note: nextNote,
+            })
+            .onConflictDoUpdate({
+              target: [
+                campaignSupervisors.campaignId,
+                campaignSupervisors.supervisorUserId,
+              ],
+              set: {
+                isParticipating: nextIsParticipating,
+                maxStudents: nextMaxStudents,
+                note: nextNote,
+              },
+            });
+          await expirePendingForUnavailableSupervisors(
+            tx,
+            campaign.id,
+            [supervisorUserId],
+            nowIso,
+          );
+        });
+      } else {
+        await this.db
+          .insert(campaignSupervisors)
+          .values({
+            campaignId: campaign.id,
+            supervisorUserId,
             isParticipating: nextIsParticipating,
             maxStudents: nextMaxStudents,
             note: nextNote,
-          },
-        });
+          })
+          .onConflictDoUpdate({
+            target: [
+              campaignSupervisors.campaignId,
+              campaignSupervisors.supervisorUserId,
+            ],
+            set: {
+              isParticipating: nextIsParticipating,
+              maxStudents: nextMaxStudents,
+              note: nextNote,
+            },
+          });
+      }
     } catch (err) {
       mapCampaignPgError(err);
     }
@@ -1095,14 +1220,35 @@ export class CampaignsService {
       );
     }
 
-    await this.db
-      .delete(campaignSupervisors)
-      .where(
-        and(
-          eq(campaignSupervisors.campaignId, campaign.id),
-          eq(campaignSupervisors.supervisorUserId, supervisorUserId),
-        ),
-      );
+    if (campaign.status === 'supervisor_selection') {
+      const nowIso = new Date().toISOString();
+      await this.db.transaction(async (tx) => {
+        await acquireCampaignQueueLock(tx, campaign.id);
+        await tx
+          .delete(campaignSupervisors)
+          .where(
+            and(
+              eq(campaignSupervisors.campaignId, campaign.id),
+              eq(campaignSupervisors.supervisorUserId, supervisorUserId),
+            ),
+          );
+        await expirePendingForUnavailableSupervisors(
+          tx,
+          campaign.id,
+          [supervisorUserId],
+          nowIso,
+        );
+      });
+    } else {
+      await this.db
+        .delete(campaignSupervisors)
+        .where(
+          and(
+            eq(campaignSupervisors.campaignId, campaign.id),
+            eq(campaignSupervisors.supervisorUserId, supervisorUserId),
+          ),
+        );
+    }
 
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
   }
@@ -1310,6 +1456,8 @@ export class CampaignsService {
     const nowIso = new Date().toISOString();
     try {
       await this.db.transaction(async (tx) => {
+        await acquireCampaignQueueLock(tx, campaign.id);
+
         await tx.insert(theses).values({
           campaignId: campaign.id,
           studentUserId: participant.userId,
@@ -1320,19 +1468,22 @@ export class CampaignsService {
           titleEn: dto.titleEn ?? null,
         });
 
-        await tx
-          .update(supervisionRequests)
-          .set({
-            status: 'expired',
-            decidedAt: nowIso,
-          })
-          .where(
-            and(
-              eq(supervisionRequests.campaignId, campaign.id),
-              eq(supervisionRequests.studentUserId, participant.userId),
-              eq(supervisionRequests.status, 'pending'),
-            ),
+        await expireStudentActiveRequests(
+          tx,
+          campaign.id,
+          participant.userId,
+          nowIso,
+          REASON_STUDENT_ASSIGNED,
+        );
+
+        if (campaign.status === 'supervisor_selection') {
+          await expirePendingForUnavailableSupervisors(
+            tx,
+            campaign.id,
+            [supervisor.userId],
+            nowIso,
           );
+        }
       });
     } catch (err) {
       mapCampaignPgError(err);
@@ -1414,11 +1565,39 @@ export class CampaignsService {
     if (dto.titleEn !== undefined) patch.titleEn = dto.titleEn;
 
     if (Object.keys(patch).length > 0) {
+      const supervisorChanged = patch.supervisorUserId !== undefined;
+      const reActivatedFromWithdrawn =
+        existing.status === 'withdrawn' &&
+        patch.status !== undefined &&
+        patch.status !== 'withdrawn';
+      const shouldCascadeQuota =
+        campaign.status === 'supervisor_selection' &&
+        (supervisorChanged || reActivatedFromWithdrawn);
+
       try {
-        await this.db
-          .update(theses)
-          .set(patch)
-          .where(eq(theses.id, existing.id));
+        if (shouldCascadeQuota) {
+          const targetSupervisorId =
+            patch.supervisorUserId ?? existing.supervisorUserId;
+          const nowIso = new Date().toISOString();
+          await this.db.transaction(async (tx) => {
+            await acquireCampaignQueueLock(tx, campaign.id);
+            await tx
+              .update(theses)
+              .set(patch)
+              .where(eq(theses.id, existing.id));
+            await expirePendingForUnavailableSupervisors(
+              tx,
+              campaign.id,
+              [targetSupervisorId],
+              nowIso,
+            );
+          });
+        } else {
+          await this.db
+            .update(theses)
+            .set(patch)
+            .where(eq(theses.id, existing.id));
+        }
       } catch (err) {
         mapCampaignPgError(err);
       }

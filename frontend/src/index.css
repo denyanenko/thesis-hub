@@ -419,6 +419,271 @@ html {
     flex-shrink: 0;
 }
 
+/* Сегментовані повзунки ваг критеріїв TOPSIS */
+.topsis-weight-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.45rem;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+    background-color: var(--bs-body-bg);
+    transition: border-color 0.12s ease;
+}
+
+.topsis-weight-card:hover {
+    border-color: rgba(var(--bs-primary-rgb), 0.35);
+}
+
+.topsis-weight-card-muted {
+    background-color: var(--bs-tertiary-bg);
+    color: var(--bs-secondary-color);
+}
+
+.topsis-weight-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.topsis-weight-title-wrap {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.45rem;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.topsis-weight-switch {
+    min-height: 0;
+    margin: 0;
+    padding-left: 2.1rem;
+    flex-shrink: 0;
+}
+
+.topsis-weight-switch .form-check-input {
+    margin-top: 0.12rem;
+    margin-left: -2.1rem;
+    width: 1.85rem;
+    height: 0.98rem;
+    cursor: pointer;
+}
+
+.topsis-weight-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.84rem;
+    font-weight: 500;
+    line-height: 1.25;
+    overflow-wrap: break-word;
+    cursor: pointer;
+}
+
+.topsis-weight-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-shrink: 0;
+}
+
+.topsis-weight-badge {
+    min-width: 1.7rem;
+    padding: 0.22em 0.42em;
+    font-size: 0.76rem;
+    text-align: center;
+}
+
+.topsis-dir-btn {
+    padding: 0.1rem 0.42rem !important;
+    font-size: 0.78rem !important;
+    line-height: 1.25 !important;
+}
+
+.topsis-slider {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 1.65rem;
+}
+
+.topsis-slider-track {
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    gap: 0.25rem;
+    width: 100%;
+    padding-inline: 0.625rem;
+    pointer-events: none;
+}
+
+.topsis-slider-seg {
+    height: 0.72rem;
+    border-radius: 999px;
+    background-color: var(--bs-secondary-bg);
+    box-shadow: inset 0 0 0 1px rgba(var(--bs-body-color-rgb), 0.14);
+    transition:
+        background-color 0.12s ease,
+        box-shadow 0.12s ease;
+}
+
+.topsis-slider-seg.is-filled {
+    background-color: var(--bs-primary);
+    box-shadow: none;
+}
+
+.topsis-slider.is-muted .topsis-slider-seg.is-filled {
+    background-color: var(--bs-secondary);
+    opacity: 0.65;
+}
+
+.topsis-slider-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+}
+
+.topsis-slider-input:focus {
+    outline: none;
+}
+
+.topsis-slider-input::-webkit-slider-runnable-track {
+    height: 1.25rem;
+    background: transparent;
+    border: 0;
+}
+
+.topsis-slider-input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-top: 0;
+    border-radius: 50%;
+    background-color: var(--bs-primary);
+    border: 2px solid var(--bs-body-bg);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+    transition:
+        transform 0.12s ease,
+        background-color 0.12s ease,
+        box-shadow 0.12s ease;
+}
+
+.topsis-slider-input::-moz-range-track {
+    height: 1.25rem;
+    background: transparent;
+    border: 0;
+}
+
+.topsis-slider-input::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 50%;
+    background-color: var(--bs-primary);
+    border: 2px solid var(--bs-body-bg);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+    transition:
+        transform 0.12s ease,
+        background-color 0.12s ease,
+        box-shadow 0.12s ease;
+}
+
+.topsis-slider.is-zero .topsis-slider-input::-webkit-slider-thumb,
+.topsis-slider.is-muted .topsis-slider-input::-webkit-slider-thumb {
+    background-color: var(--bs-secondary);
+}
+
+.topsis-slider.is-zero .topsis-slider-input::-moz-range-thumb,
+.topsis-slider.is-muted .topsis-slider-input::-moz-range-thumb {
+    background-color: var(--bs-secondary);
+}
+
+.topsis-slider:hover .topsis-slider-input::-webkit-slider-thumb {
+    transform: scale(1.1);
+}
+
+.topsis-slider:hover .topsis-slider-input::-moz-range-thumb {
+    transform: scale(1.1);
+}
+
+.topsis-slider-input:focus-visible::-webkit-slider-thumb {
+    box-shadow:
+        0 0 0 0.22rem rgba(var(--bs-primary-rgb), 0.28),
+        0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+.topsis-slider-input:focus-visible::-moz-range-thumb {
+    box-shadow:
+        0 0 0 0.22rem rgba(var(--bs-primary-rgb), 0.28),
+        0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+/* Пелюсткова діаграма та картки критеріїв публічного профілю керівника */
+.radar-chart-container {
+    width: 100%;
+    max-width: 600px;
+    margin-inline: auto;
+}
+
+.radar-chart-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+}
+
+.radar-interactive {
+    cursor: pointer;
+    outline: none;
+}
+
+.radar-data-polygon {
+    transition: opacity 0.15s ease;
+}
+
+.radar-criterion-item {
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+    padding: 0.65rem 0.85rem;
+    background-color: var(--bs-body-bg);
+    cursor: pointer;
+    transition:
+        border-color 0.14s ease,
+        background-color 0.14s ease,
+        box-shadow 0.14s ease;
+}
+
+.radar-criterion-item:hover,
+.radar-criterion-item.is-active {
+    border-color: var(--bs-primary);
+    background-color: rgba(var(--bs-primary-rgb), 0.05);
+    box-shadow: 0 0 0 0.12rem rgba(var(--bs-primary-rgb), 0.12);
+}
+
+.radar-score-meter {
+    position: relative;
+    height: 0.5rem;
+    border-radius: 999px;
+    background-color: var(--bs-secondary-bg);
+    overflow: hidden;
+}
+
+.radar-score-meter-fill {
+    height: 100%;
+    border-radius: 999px;
+    background-color: var(--bs-primary);
+    transition: width 0.25s ease;
+}
+
 /* Комфортні бічні відступи для першої та останньої колонки таблиць у картках */
 .card .table:not(.table-sm):not(.table-bordered) > :not(caption) > * > :first-child {
     padding-left: 1rem;

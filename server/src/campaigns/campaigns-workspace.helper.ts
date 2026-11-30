@@ -569,9 +569,12 @@ export async function buildCampaignWorkspace(
         id: req.id,
         campaignId: req.campaignId,
         status: req.status,
+        priority: req.priority,
         proposedTitleUk: req.proposedTitleUk,
         motivationMessage: req.motivationMessage,
         supervisorComment: req.supervisorComment,
+        statusReason: req.statusReason ?? null,
+        activatedAt: req.activatedAt ?? null,
         decidedAt: req.decidedAt,
         createdAt: req.createdAt,
         updatedAt: req.updatedAt,
@@ -603,6 +606,10 @@ export async function buildCampaignWorkspace(
         SUPERVISION_REQUEST_STATUS_ORDER[a.status] -
         SUPERVISION_REQUEST_STATUS_ORDER[b.status];
       if (statusCmp !== 0) return statusCmp;
+      if (a.status === 'pending' || a.status === 'queued') {
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        return a.createdAt.localeCompare(b.createdAt);
+      }
       return b.createdAt.localeCompare(a.createdAt);
     });
 
@@ -766,7 +773,12 @@ export async function buildCampaignWorkspace(
         : [],
     incomingRequests:
       viewerRole === 'supervisor'
-        ? allMappedRequests.filter((r) => r.supervisor.userId === viewerUserId)
+        ? allMappedRequests.filter(
+            (r) =>
+              r.supervisor.userId === viewerUserId &&
+              r.status !== 'queued' &&
+              r.activatedAt !== null,
+          )
         : [],
     requests: viewerRole === 'admin' ? allMappedRequests : [],
     warnings,

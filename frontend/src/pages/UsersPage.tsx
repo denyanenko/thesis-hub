@@ -1176,9 +1176,12 @@ export default function UsersPage() {
                                             >
                                                 <td>
                                                     <div className="d-flex flex-wrap align-items-center gap-2">
-                                                        <span className="fw-semibold text-break">
+                                                        <Link
+                                                            to={`/users/${item.id}`}
+                                                            className="entity-link fw-semibold text-break"
+                                                        >
                                                             {formatUserFullName(item)}
-                                                        </span>
+                                                        </Link>
                                                         {item.isSelf && (
                                                             <Badge
                                                                 bg="primary"
@@ -1241,9 +1244,12 @@ export default function UsersPage() {
                                         <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
                                             <div>
                                                 <div className="fw-semibold text-break d-flex flex-wrap align-items-center gap-1">
-                                                    <span>
+                                                    <Link
+                                                        to={`/users/${item.id}`}
+                                                        className="entity-link"
+                                                    >
                                                         {formatUserFullName(item)}
-                                                    </span>
+                                                    </Link>
                                                     {item.isSelf && (
                                                         <Badge
                                                             bg="primary"

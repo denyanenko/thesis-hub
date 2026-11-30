@@ -23,6 +23,7 @@ export type ThesisStatus =
   | 'withdrawn';
 
 export type SupervisionRequestStatus =
+  | 'queued'
   | 'pending'
   | 'accepted'
   | 'rejected'
@@ -249,9 +250,12 @@ export interface CampaignSupervisionRequestItem {
   id: number;
   campaignId: number;
   status: SupervisionRequestStatus;
+  priority: number;
   proposedTitleUk: string | null;
   motivationMessage: string | null;
   supervisorComment: string | null;
+  statusReason: string | null;
+  activatedAt: string | null;
   decidedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -353,6 +357,7 @@ export interface CampaignAnalyticsCriterion {
 export interface CampaignSupervisorAnalyticsItem {
   userId: number;
   reviewsCount: number;
+  overallReviewScore: number | null;
   historicalDefendedCount: number;
   metrics: Record<string, number | null>;
 }

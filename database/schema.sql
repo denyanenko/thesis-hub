@@ -21,6 +21,7 @@ CREATE TYPE thesis_status AS ENUM (
     'withdrawn'
 );
 CREATE TYPE supervision_request_status AS ENUM (
+    'queued',
     'pending',
     'accepted',
     'rejected',
@@ -363,29 +364,50 @@ CREATE TABLE supervision_requests (
     campaign_id        BIGINT NOT NULL REFERENCES thesis_campaigns(id) ON DELETE RESTRICT,
     student_user_id    BIGINT NOT NULL REFERENCES students(user_id) ON DELETE RESTRICT,
     supervisor_user_id BIGINT NOT NULL REFERENCES supervisors(user_id) ON DELETE RESTRICT,
-    status             supervision_request_status NOT NULL DEFAULT 'pending',
+    status             supervision_request_status NOT NULL DEFAULT 'queued',
+    priority           SMALLINT NOT NULL DEFAULT 1,
     proposed_title_uk  TEXT,
     motivation_message TEXT,
     supervisor_comment TEXT,
+    status_reason      TEXT,
+    activated_at       TIMESTAMPTZ,
     decided_at         TIMESTAMPTZ,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_supervision_requests_priority_positive
+        CHECK (priority >= 1),
     CONSTRAINT chk_supervision_requests_proposed_title_not_blank
         CHECK (proposed_title_uk IS NULL OR length(btrim(proposed_title_uk)) > 0),
     CONSTRAINT chk_supervision_requests_motivation_not_blank
         CHECK (motivation_message IS NULL OR length(btrim(motivation_message)) > 0),
     CONSTRAINT chk_supervision_requests_supervisor_comment_not_blank
         CHECK (supervisor_comment IS NULL OR length(btrim(supervisor_comment)) > 0),
+    CONSTRAINT chk_supervision_requests_status_reason_not_blank
+        CHECK (status_reason IS NULL OR length(btrim(status_reason)) > 0),
     CONSTRAINT chk_supervision_requests_decided_at_consistency
         CHECK (
-            (status = 'pending' AND decided_at IS NULL)
-            OR (status <> 'pending' AND decided_at IS NOT NULL)
+            (status IN ('queued', 'pending') AND decided_at IS NULL)
+            OR (status NOT IN ('queued', 'pending') AND decided_at IS NOT NULL)
+        ),
+    CONSTRAINT chk_supervision_requests_activated_at_consistency
+        CHECK (
+            (status = 'queued' AND activated_at IS NULL)
+            OR (status IN ('pending', 'accepted', 'rejected') AND activated_at IS NOT NULL)
+            OR (status IN ('withdrawn', 'expired'))
         )
 );
 
-CREATE UNIQUE INDEX uq_supervision_requests_pending_pair
-    ON supervision_requests (campaign_id, student_user_id, supervisor_user_id)
+CREATE UNIQUE INDEX uq_supervision_requests_one_pending_per_student
+    ON supervision_requests (campaign_id, student_user_id)
     WHERE status = 'pending';
+
+CREATE UNIQUE INDEX uq_supervision_requests_active_pair
+    ON supervision_requests (campaign_id, student_user_id, supervisor_user_id)
+    WHERE status IN ('queued', 'pending');
+
+CREATE INDEX idx_supervision_requests_student_active_queue
+    ON supervision_requests (campaign_id, student_user_id, priority, id)
+    WHERE status IN ('queued', 'pending');
 
 CREATE INDEX idx_supervision_requests_campaign_student
     ON supervision_requests (campaign_id, student_user_id);

@@ -64,7 +64,9 @@ function createDbMock() {
   const deleteWhere = vi.fn().mockResolvedValue(undefined);
   const del = vi.fn().mockReturnValue({ where: deleteWhere });
 
-  const tx = { select, insert, update, delete: del };
+  const execute = vi.fn(() => Promise.resolve({ rows: [] }));
+
+  const tx = { select, insert, update, delete: del, execute };
   const transaction = vi.fn(
     async (cb: (client: typeof tx) => Promise<unknown>) => cb(tx),
   );
@@ -75,6 +77,7 @@ function createDbMock() {
       insert,
       update,
       delete: del,
+      execute,
       transaction,
     } as unknown as DrizzleDB,
     mocks: {
@@ -85,6 +88,7 @@ function createDbMock() {
       insert,
       update,
       delete: del,
+      execute,
       transaction,
     },
   };
@@ -561,6 +565,19 @@ describe('CampaignsService', () => {
         [], // theses
         [sampleSupervisorRow],
         [], // supervision requests
+        // 2.5. expirePendingForUnavailableSupervisors у tx
+        [campaign],
+        sampleUnits,
+        [
+          {
+            supervisorUserId: 200,
+            isParticipating: true,
+            maxStudents: 8,
+          },
+        ],
+        [], // active theses
+        [{ userId: 200, orgUnitId: 20, isActive: true }],
+        [], // pending requests to 200
         // 3. getWorkspace (після оновлення)
         [campaign],
         sampleUnits,

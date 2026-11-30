@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
@@ -126,14 +127,17 @@ function DecideRequestModal({
                             <>
                                 <i className="bi bi-info-circle me-2" />
                                 Після підтвердження студента буде автоматично закріплено за вами
-                                як виконавця кваліфікаційної роботи, а решту його активних заявок
-                                у цій кампанії буде скасовано автоматично.
+                                як виконавця кваліфікаційної роботи, а решту заявок у його черзі
+                                буде скасовано. Якщо після цього ваша квота буде заповнена, вхідні
+                                заявки інших студентів автоматично перейдуть до наступних керівників
+                                у їхніх чергах.
                             </>
                         ) : (
                             <>
                                 <i className="bi bi-exclamation-circle me-2" />
                                 Заявку буде відхилено. Студент побачить ваш коментар (якщо ви
-                                його додасте) та зможе подати заявку іншому науковому керівнику.
+                                його додасте), а його наступну резервну заявку з черги (за
+                                наявності) буде автоматично передано наступному керівнику.
                             </>
                         )}
                     </Alert>
@@ -525,8 +529,9 @@ export default function SupervisorCampaignView({
                                     <div className="small text-muted">
                                         Студенти бачать ваш профіль, напрями робіт та вільну квоту в
                                         каталозі кампанії й можуть надсилати вам заявки на
-                                        керівництво. Розглядайте вхідні заявки нижче — прийняття
-                                        заявки автоматично закріплює студента за вами.
+                                        керівництво. До вас надходять лише актуальні заявки, які
+                                        очікують вашого рішення — прийняття заявки автоматично
+                                        закріплює студента за вами.
                                     </div>
                                 </div>
                             )}
@@ -630,7 +635,12 @@ export default function SupervisorCampaignView({
                                             <div className="d-flex flex-wrap align-items-start justify-content-between gap-2">
                                                 <div>
                                                     <div className="fw-bold">
-                                                        {formatFullName(req.student)}
+                                                        <Link
+                                                            to={`/users/${req.student.userId}`}
+                                                            className="entity-link"
+                                                        >
+                                                            {formatFullName(req.student)}
+                                                        </Link>
                                                     </div>
                                                     <div className="small text-muted">
                                                         {req.student.groupName ?? 'Без групи'} ·{' '}
@@ -641,7 +651,7 @@ export default function SupervisorCampaignView({
                                                     </div>
                                                 </div>
                                                 <div className="d-flex flex-wrap align-items-center gap-2">
-                                                    <Badge bg={meta.badgeBg}>
+                                                    <Badge bg={meta.badgeBg} text={meta.badgeText}>
                                                         <i className={`bi ${meta.icon} me-1`} />
                                                         {meta.label}
                                                     </Badge>
@@ -706,6 +716,13 @@ export default function SupervisorCampaignView({
                                                 </div>
                                             )}
 
+                                            {req.statusReason && (
+                                                <div className="small text-muted">
+                                                    <i className="bi bi-info-circle me-1" />
+                                                    {req.statusReason}
+                                                </div>
+                                            )}
+
                                             {req.supervisorComment && (
                                                 <div
                                                     className="small text-muted border-start border-3 border-secondary ps-2"
@@ -718,7 +735,10 @@ export default function SupervisorCampaignView({
 
                                             <div className="small text-muted d-flex flex-wrap gap-3">
                                                 <span>
-                                                    Надійшла: {formatDateTimeShort(req.createdAt)}
+                                                    Надійшла:{' '}
+                                                    {formatDateTimeShort(
+                                                        req.activatedAt ?? req.createdAt,
+                                                    )}
                                                 </span>
                                                 {req.decidedAt && (
                                                     <span>
@@ -765,7 +785,12 @@ export default function SupervisorCampaignView({
                                         <tr key={item.id}>
                                             <td>
                                                 <div className="fw-semibold">
-                                                    {formatFullName(item.student)}
+                                                    <Link
+                                                        to={`/users/${item.student.userId}`}
+                                                        className="entity-link"
+                                                    >
+                                                        {formatFullName(item.student)}
+                                                    </Link>
                                                 </div>
                                                 <div className="small text-muted">
                                                     {item.student.email} · {item.student.studentNumber}
@@ -800,7 +825,12 @@ export default function SupervisorCampaignView({
                                     <div key={item.id} className="border rounded-3 p-3">
                                         <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
                                             <div className="fw-semibold">
-                                                {formatFullName(item.student)}
+                                                <Link
+                                                    to={`/users/${item.student.userId}`}
+                                                    className="entity-link"
+                                                >
+                                                    {formatFullName(item.student)}
+                                                </Link>
                                             </div>
                                             <Badge bg={meta.badgeBg}>{meta.label}</Badge>
                                         </div>

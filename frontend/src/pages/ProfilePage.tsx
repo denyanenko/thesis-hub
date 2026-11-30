@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
@@ -13,9 +14,12 @@ import Spinner from 'react-bootstrap/Spinner';
 import { useProfile } from '../auth/useProfile';
 import type { UserRole } from '../api/auth';
 import { ApiError } from '../api/client';
+import { DEGREE_LEVEL_LABELS, type DegreeLevel } from '../api/educationalPrograms';
+import { ORG_UNIT_TYPE_LABELS } from '../api/orgUnits';
 import {
     PROFILE_KEY,
     updateSupervisorProfile,
+    type OrgUnit,
     type UserProfile,
 } from '../api/profile';
 import ChangePasswordModal from '../components/ChangePasswordModal';
@@ -26,6 +30,18 @@ const ROLE_LABELS: Record<UserRole, string> = {
     supervisor: 'Науковий керівник',
     admin: 'Адміністратор',
 };
+
+function formatOrgUnitFull(unit: OrgUnit): string {
+    const short = unit.shortName?.trim();
+    if (short && short !== unit.name) {
+        return `${unit.name} (${short})`;
+    }
+    return unit.name;
+}
+
+function formatDegreeLevel(level: DegreeLevel | string): string {
+    return DEGREE_LEVEL_LABELS[level as DegreeLevel] ?? level;
+}
 
 /**
  * Відображає email в один рядок, плавно зменшуючи шрифт під доступну ширину
@@ -155,7 +171,7 @@ function Section({
 }) {
     return (
         <div className="mb-4">
-            <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
+            <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
                 <h2 className="h5 mb-0">{title}</h2>
                 {action}
             </div>
@@ -248,8 +264,8 @@ function EditSupervisorAnalyticsModal({
                             disabled={saving}
                         />
                         <Form.Text className="text-muted">
-                            Використовується студентами як об’єктивний критерій C1 при підборі
-                            керівника.
+                            Враховується під час підбору наукового керівника та відображається у
+                            вашому публічному профілі.
                         </Form.Text>
                     </Form.Group>
 
@@ -268,8 +284,7 @@ function EditSupervisorAnalyticsModal({
                             disabled={saving}
                         />
                         <Form.Text className="text-muted">
-                            Додається до кількості робіт, захищених безпосередньо в Thesis Hub
-                            (критерій C2).
+                            Додається до кількості робіт, захищених безпосередньо в Thesis Hub.
                         </Form.Text>
                     </Form.Group>
 
@@ -339,23 +354,55 @@ export default function ProfilePage() {
         .filter(Boolean)
         .join(' ');
 
+    const isSuperAdmin = profile.role === 'admin' && profile.admin !== null && !profile.admin.orgUnit;
+    const roleLabel = isSuperAdmin ? 'Головний адміністратор' : ROLE_LABELS[profile.role];
+
+    const orgUnitPath = profile.orgUnitPath ?? [];
+    const orgUnitBreadcrumb = orgUnitPath
+        .map((unit) => unit.shortName?.trim() || unit.name)
+        .join(' › ');
+
+    const studentGroup = profile.student?.group ?? null;
+
     return (
         <Container className="py-4 py-sm-5">
-            <Card className="mx-auto shadow-sm" style={{ maxWidth: 720 }}>
+            <Card className="mx-auto shadow-sm" style={{ maxWidth: 780 }}>
                 <Card.Body className="p-3 p-sm-4">
                     {/* Шапка */}
-                    <div className="d-flex align-items-center gap-3 mb-4">
+                    <div className="d-flex align-items-start gap-3 mb-4">
                         <i
                             className="bi bi-person-circle text-secondary flex-shrink-0 lh-1"
                             style={{ fontSize: '3.25rem' }}
                         />
                         <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                            <h1 className="h4 mb-1 text-break">{fullName}</h1>
+                            <h1 className="h4 mb-1 text-break">
+                                <Link
+                                    to={`/users/${profile.id}`}
+                                    className="entity-link"
+                                    title="Переглянути публічний профіль"
+                                >
+                                    {fullName}
+                                </Link>
+                            </h1>
                             <AutoFitEmail
                                 email={profile.email}
-                                className="text-muted mb-1 text-break"
+                                className="text-muted mb-2 text-break"
                             />
-                            <Badge bg="primary">{ROLE_LABELS[profile.role]}</Badge>
+                            <div className="d-flex flex-wrap align-items-center gap-2">
+                                <Badge bg="primary">{roleLabel}</Badge>
+                                {orgUnitBreadcrumb && (
+                                    <span className="small text-muted">
+                                        <i className="bi bi-building me-1" />
+                                        {orgUnitBreadcrumb}
+                                    </span>
+                                )}
+                                {isSuperAdmin && (
+                                    <span className="small text-muted">
+                                        <i className="bi bi-building me-1" />
+                                        Усі підрозділи університету
+                                    </span>
+                                )}
+                            </div>
                         </div>
                     </div>
 
@@ -370,29 +417,56 @@ export default function ProfilePage() {
                         </Alert>
                     )}
 
+                    {/* Організаційна приналежність */}
+                    <Section title="Підрозділ">
+                        {isSuperAdmin ? (
+                            <InfoRow
+                                label="Область доступу"
+                                value="Увесь університет (головний адміністратор)"
+                            />
+                        ) : orgUnitPath.length > 0 ? (
+                            orgUnitPath.map((unit) => (
+                                <InfoRow
+                                    key={unit.id}
+                                    label={ORG_UNIT_TYPE_LABELS[unit.unitType]}
+                                    value={formatOrgUnitFull(unit)}
+                                />
+                            ))
+                        ) : (
+                            <InfoRow label="Підрозділ" value={null} />
+                        )}
+                    </Section>
+
                     {profile.student && (
                         <Section title="Навчання">
+                            <InfoRow
+                                label="Освітній рівень"
+                                value={
+                                    studentGroup
+                                        ? formatDegreeLevel(
+                                              studentGroup.educationalProgram.degreeLevel,
+                                          )
+                                        : null
+                                }
+                            />
+                            <InfoRow label="Рік вступу" value={studentGroup?.enrollmentYear} />
                             <InfoRow
                                 label="Номер студентського"
                                 value={profile.student.studentNumber}
                             />
-                            <InfoRow label="Група" value={profile.student.group.name} />
-                            <InfoRow
-                                label="Рік вступу"
-                                value={profile.student.group.enrollmentYear}
-                            />
                             <InfoRow
                                 label="Спеціальність"
-                                value={`${profile.student.group.educationalProgram.specialty.code} ${profile.student.group.educationalProgram.specialty.name}`}
+                                value={
+                                    studentGroup
+                                        ? `${studentGroup.educationalProgram.specialty.code} ${studentGroup.educationalProgram.specialty.name}`
+                                        : null
+                                }
                             />
                             <InfoRow
                                 label="Освітня програма"
-                                value={profile.student.group.educationalProgram.name}
+                                value={studentGroup?.educationalProgram.name}
                             />
-                            <InfoRow
-                                label="Рівень"
-                                value={profile.student.group.educationalProgram.degreeLevel}
-                            />
+                            <InfoRow label="Група" value={studentGroup?.name} />
                         </Section>
                     )}
 
@@ -420,10 +494,6 @@ export default function ProfilePage() {
                             />
                             <InfoRow label="Посада" value={profile.supervisor.position} />
                             <InfoRow
-                                label="Підрозділ"
-                                value={profile.supervisor.orgUnit.name}
-                            />
-                            <InfoRow
                                 label="Наукові публікації"
                                 value={profile.supervisor.publicationsCount}
                             />
@@ -441,7 +511,6 @@ export default function ProfilePage() {
                     {profile.admin && (
                         <Section title="Робота">
                             <InfoRow label="Посада" value={profile.admin.position} />
-                            <InfoRow label="Підрозділ" value={profile.admin.orgUnit?.name} />
                         </Section>
                     )}
 

@@ -383,7 +383,7 @@ export default function CreateCampaignModal({
 
         const parsedMaxReq = Number(maxActiveRequestsStr.trim() || '3');
         if (!Number.isInteger(parsedMaxReq) || parsedMaxReq < 1 || parsedMaxReq > 20) {
-            setError('Ліміт активних заявок має бути від 1 до 20');
+            setError('Максимум заявок у черзі має бути від 1 до 20');
             return;
         }
 
@@ -921,7 +921,7 @@ export default function CreateCampaignModal({
                                 <Col sm={6}>
                                     <Form.Group controlId="campaign-max-requests">
                                         <Form.Label className="fw-semibold">
-                                            Ліміт активних заявок студента
+                                            Макс. заявок у черзі студента
                                         </Form.Label>
                                         <Form.Control
                                             type="number"
@@ -934,8 +934,8 @@ export default function CreateCampaignModal({
                                             required
                                         />
                                         <Form.Text className="text-muted">
-                                            Скільки заявок студент зможе подати одночасно на етапі
-                                            вибору керівника.
+                                            Максимальна довжина пріоритетної черги: 1 заявка на
+                                            розгляді у керівника + решта в резерві.
                                         </Form.Text>
                                     </Form.Group>
                                 </Col>

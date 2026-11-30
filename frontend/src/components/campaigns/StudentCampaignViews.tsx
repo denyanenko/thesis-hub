@@ -1,23 +1,25 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
+import ButtonGroup from 'react-bootstrap/ButtonGroup';
 import Card from 'react-bootstrap/Card';
 import Col from 'react-bootstrap/Col';
+import Collapse from 'react-bootstrap/Collapse';
 import Form from 'react-bootstrap/Form';
 import Modal from 'react-bootstrap/Modal';
-import Nav from 'react-bootstrap/Nav';
 import Row from 'react-bootstrap/Row';
 import Spinner from 'react-bootstrap/Spinner';
 import {
     createSupervisionRequest,
+    reorderSupervisionRequests,
     withdrawSupervisionRequest,
+    type CampaignSupervisionRequestItem,
     type CampaignSupervisorItem,
     type CampaignWorkspaceResponse,
 } from '../../api/campaigns';
 import { ApiError } from '../../api/client';
-import { useProgressiveList } from '../../hooks/useProgressiveList';
-import SearchInput from '../SearchInput';
 import AnonymousReviewCard from './AnonymousReviewCard';
 import {
     formatDateTimeShort,
@@ -35,6 +37,8 @@ interface StudentCampaignViewsProps {
 interface SubmitRequestModalProps {
     campaignId: number;
     supervisor: CampaignSupervisorItem;
+    nextPriority: number;
+    maxActiveRequests: number;
     onHide: () => void;
     onSubmitted: (next: CampaignWorkspaceResponse) => void;
 }
@@ -42,6 +46,8 @@ interface SubmitRequestModalProps {
 function SubmitRequestModal({
     campaignId,
     supervisor,
+    nextPriority,
+    maxActiveRequests,
     onHide,
     onSubmitted,
 }: SubmitRequestModalProps) {
@@ -49,6 +55,8 @@ function SubmitRequestModal({
     const [motivationMessage, setMotivationMessage] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
+
+    const isQueued = nextPriority > 1;
 
     const handleSubmit = async (e: FormEvent) => {
         e.preventDefault();
@@ -77,7 +85,11 @@ function SubmitRequestModal({
         <Modal show onHide={onHide} centered>
             <Form onSubmit={handleSubmit}>
                 <Modal.Header closeButton>
-                    <Modal.Title>Подання заявки на керівництво</Modal.Title>
+                    <Modal.Title>
+                        {isQueued
+                            ? `Резервна заявка (пріоритет #${nextPriority})`
+                            : 'Подання заявки на керівництво'}
+                    </Modal.Title>
                 </Modal.Header>
                 <Modal.Body>
                     {error && (
@@ -117,6 +129,26 @@ function SubmitRequestModal({
                             </div>
                         )}
                     </div>
+
+                    <Alert variant={isQueued ? 'info' : 'primary'} className="py-2 small">
+                        {isQueued ? (
+                            <>
+                                <i className="bi bi-clock-history me-2" />
+                                Заявку буде додано до вашої резервної черги під пріоритетом{' '}
+                                <strong>#{nextPriority}</strong>. Цей керівник не бачитиме її,
+                                доки попередні заявки не будуть відхилені, відкликані або доки в
+                                попереднього керівника не закінчаться вільні місця.
+                            </>
+                        ) : (
+                            <>
+                                <i className="bi bi-send me-2" />
+                                Заявка матиме пріоритет <strong>#1</strong> і буде одразу
+                                надіслана керівнику на розгляд.
+                                {maxActiveRequests > 1 &&
+                                    ' За потреби ви зможете додати резервних керівників у чергу.'}
+                            </>
+                        )}
+                    </Alert>
 
                     <Form.Group className="mb-3">
                         <Form.Label htmlFor="request-proposed-title">
@@ -163,7 +195,12 @@ function SubmitRequestModal({
                         {submitting ? (
                             <>
                                 <Spinner size="sm" className="me-2" />
-                                Надсилання…
+                                {isQueued ? 'Додавання…' : 'Надсилання…'}
+                            </>
+                        ) : isQueued ? (
+                            <>
+                                <i className="bi bi-clock-history me-2" />
+                                Додати в чергу (#{nextPriority})
                             </>
                         ) : (
                             <>
@@ -183,74 +220,74 @@ export default function StudentCampaignViews({
     onWorkspaceUpdated,
 }: StudentCampaignViewsProps) {
     const { uiMode, campaign, supervisors, myThesis, myRequests } = workspace;
-    const [selectionTab, setSelectionTab] = useState<'catalog' | 'topsis'>('catalog');
-    const [searchQuery, setSearchQuery] = useState('');
-    const [onlyAvailable, setOnlyAvailable] = useState(false);
     const [selectedSupervisor, setSelectedSupervisor] = useState<CampaignSupervisorItem | null>(
         null,
     );
     const [withdrawingId, setWithdrawingId] = useState<number | null>(null);
+    const [reordering, setReordering] = useState(false);
+    const [showRequestHistory, setShowRequestHistory] = useState(false);
     const [actionError, setActionError] = useState<string | null>(null);
     const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
-    const pendingRequests = useMemo(
-        () => myRequests.filter((req) => req.status === 'pending'),
+    const activeQueue = useMemo(
+        () =>
+            myRequests
+                .filter((req) => req.status === 'pending' || req.status === 'queued')
+                .sort((a, b) => a.priority - b.priority),
         [myRequests],
     );
 
-    const pendingSupervisorIds = useMemo(
-        () => new Set(pendingRequests.map((req) => req.supervisor.userId)),
-        [pendingRequests],
+    const queuedRequests = useMemo(
+        () => activeQueue.filter((req) => req.status === 'queued'),
+        [activeQueue],
     );
 
-    const limitReached = pendingRequests.length >= campaign.maxActiveRequests;
+    const historyRequests = useMemo(
+        () =>
+            myRequests.filter(
+                (req) => req.status !== 'pending' && req.status !== 'queued',
+            ),
+        [myRequests],
+    );
 
-    const filteredSupervisors = useMemo(() => {
-        const needle = searchQuery.trim().toLocaleLowerCase('uk');
-        return supervisors.filter((s) => {
-            if (onlyAvailable && s.remainingSlots !== null && s.remainingSlots <= 0) {
-                return false;
+    const activeRequestBySupervisorId = useMemo(() => {
+        const map = new Map<number, { status: 'pending' | 'queued'; priority: number }>();
+        for (const req of activeQueue) {
+            if (req.status === 'pending' || req.status === 'queued') {
+                map.set(req.supervisor.userId, {
+                    status: req.status,
+                    priority: req.priority,
+                });
             }
-            if (!needle) return true;
-            const hay = [
-                s.lastName,
-                s.firstName,
-                s.patronymic,
-                s.academicDegree,
-                s.academicTitle,
-                s.position,
-                s.researchInterests,
-                s.department?.name,
-                s.department?.shortName,
-                s.note,
-            ]
-                .filter(Boolean)
-                .join(' ')
-                .toLocaleLowerCase('uk');
-            return hay.includes(needle);
-        });
-    }, [supervisors, searchQuery, onlyAvailable]);
+        }
+        return map;
+    }, [activeQueue]);
 
-    const {
-        visibleItems: visibleSupervisors,
-        hasMore: hasMoreSupervisors,
-        remainingCount: remainingSupervisorsCount,
-        nextBatchSize: nextSupervisorsBatch,
-        loadMore: loadMoreSupervisors,
-        sentinelRef: supervisorsSentinelRef,
-    } = useProgressiveList(filteredSupervisors, {
-        initialCount: 24,
-        step: 24,
-    });
+    const supervisorById = useMemo(
+        () => new Map(supervisors.map((s) => [s.userId, s])),
+        [supervisors],
+    );
 
-    const handleWithdraw = async (requestId: number) => {
+    const nextPriority = activeQueue.length + 1;
+    const limitReached = activeQueue.length >= campaign.maxActiveRequests;
+
+    const handleWithdraw = async (req: CampaignSupervisionRequestItem) => {
         setActionError(null);
         setActionSuccess(null);
-        setWithdrawingId(requestId);
+        setWithdrawingId(req.id);
         try {
-            const next = await withdrawSupervisionRequest(campaign.id, requestId);
+            const hadQueued = queuedRequests.length > 0;
+            const next = await withdrawSupervisionRequest(campaign.id, req.id);
             onWorkspaceUpdated(next);
-            setActionSuccess('Заявку успішно відкликано.');
+            if (req.status === 'queued') {
+                setActionSuccess('Резервну заявку прибрано з черги.');
+            } else if (hadQueued && next.myRequests.some((r) => r.status === 'pending')) {
+                setActionSuccess(
+                    'Заявку відкликано. Наступну заявку з вашої черги автоматично надіслано керівнику на розгляд.',
+                );
+            } else {
+                setActionSuccess('Заявку успішно відкликано.');
+            }
         } catch (err) {
             setActionError(
                 err instanceof ApiError
@@ -259,6 +296,37 @@ export default function StudentCampaignViews({
             );
         } finally {
             setWithdrawingId(null);
+        }
+    };
+
+    const handleReorderQueued = async (fromIndex: number, toIndex: number) => {
+        if (
+            toIndex < 0 ||
+            toIndex >= queuedRequests.length ||
+            fromIndex === toIndex ||
+            reordering
+        ) {
+            return;
+        }
+        const orderedIds = queuedRequests.map((r) => r.id);
+        const [moved] = orderedIds.splice(fromIndex, 1);
+        orderedIds.splice(toIndex, 0, moved);
+
+        setActionError(null);
+        setActionSuccess(null);
+        setReordering(true);
+        try {
+            const next = await reorderSupervisionRequests(campaign.id, orderedIds);
+            onWorkspaceUpdated(next);
+            setActionSuccess('Порядок пріоритетів у черзі оновлено.');
+        } catch (err) {
+            setActionError(
+                err instanceof ApiError
+                    ? err.message
+                    : 'Не вдалося змінити порядок заявок у черзі. Спробуйте ще раз.',
+            );
+        } finally {
+            setReordering(false);
         }
     };
 
@@ -276,8 +344,8 @@ export default function StudentCampaignViews({
                     <h4 className="fw-bold mb-2">Кампанія готується до запуску</h4>
                     <p className="text-muted mb-0">
                         Адміністратор налаштовує списки керівників та графік. Щойно відкриється
-                        етап вибору керівника, тут з’явиться каталог викладачів та інструмент
-                        підбору.
+                        етап вибору керівника, тут з’явиться перелік наукових керівників із
+                        можливістю налаштування ранжування та подання заявок.
                     </p>
                 </Card.Body>
             </Card>
@@ -308,40 +376,70 @@ export default function StudentCampaignViews({
                 {myRequests.length > 0 && (
                     <Card className="border-0 shadow-sm">
                         <Card.Header className="bg-white py-3">
-                            <h5 className="mb-0 fw-bold fs-6">
-                                Історія моїх заявок ({myRequests.length})
-                            </h5>
+                            <button
+                                type="button"
+                                className="btn btn-link p-0 text-decoration-none d-flex align-items-center justify-content-between w-100 text-body"
+                                onClick={() => setShowRequestHistory((prev) => !prev)}
+                                aria-expanded={showRequestHistory}
+                                aria-controls="locked-request-history-collapse"
+                            >
+                                <span className="fw-bold fs-6">
+                                    <i className="bi bi-clock-history me-2 text-muted" />
+                                    Історія моїх заявок ({myRequests.length})
+                                </span>
+                                <span className="small text-muted">
+                                    {showRequestHistory ? 'Згорнути' : 'Показати'}
+                                    <i
+                                        className={`bi ${showRequestHistory ? 'bi-chevron-up' : 'bi-chevron-down'} ms-1`}
+                                    />
+                                </span>
+                            </button>
                         </Card.Header>
-                        <Card.Body className="d-flex flex-column gap-3">
-                            {myRequests.map((req) => {
-                                const meta = SUPERVISION_REQUEST_STATUS_META[req.status];
-                                return (
-                                    <div key={req.id} className="border rounded-3 p-3">
-                                        <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-1">
-                                            <div className="fw-semibold">
-                                                {formatFullName(req.supervisor)}
+                        <Collapse in={showRequestHistory}>
+                            <div id="locked-request-history-collapse">
+                                <Card.Body className="d-flex flex-column gap-3">
+                                    {myRequests.map((req) => {
+                                        const meta = SUPERVISION_REQUEST_STATUS_META[req.status];
+                                        return (
+                                            <div key={req.id} className="border rounded-3 p-3">
+                                                <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-1">
+                                                    <div className="fw-semibold">
+                                                        <Link
+                                                            to={`/users/${req.supervisor.userId}`}
+                                                            className="entity-link"
+                                                        >
+                                                            {formatFullName(req.supervisor)}
+                                                        </Link>
+                                                    </div>
+                                                    <Badge bg={meta.badgeBg} text={meta.badgeText}>
+                                                        <i className={`bi ${meta.icon} me-1`} />
+                                                        {meta.label}
+                                                    </Badge>
+                                                </div>
+                                                {req.proposedTitleUk && (
+                                                    <div className="small mb-1">
+                                                        <span className="text-muted">Тема: </span>
+                                                        {req.proposedTitleUk}
+                                                    </div>
+                                                )}
+                                                {req.statusReason && (
+                                                    <div className="small text-muted mt-1">
+                                                        <i className="bi bi-info-circle me-1" />
+                                                        {req.statusReason}
+                                                    </div>
+                                                )}
+                                                {req.supervisorComment && (
+                                                    <div className="small text-body-secondary bg-light rounded-2 p-2 mt-2">
+                                                        <strong>Коментар керівника:</strong>{' '}
+                                                        {req.supervisorComment}
+                                                    </div>
+                                                )}
                                             </div>
-                                            <Badge bg={meta.badgeBg}>
-                                                <i className={`bi ${meta.icon} me-1`} />
-                                                {meta.label}
-                                            </Badge>
-                                        </div>
-                                        {req.proposedTitleUk && (
-                                            <div className="small mb-1">
-                                                <span className="text-muted">Тема: </span>
-                                                {req.proposedTitleUk}
-                                            </div>
-                                        )}
-                                        {req.supervisorComment && (
-                                            <div className="small text-body-secondary bg-light rounded-2 p-2 mt-2">
-                                                <strong>Коментар керівника:</strong>{' '}
-                                                {req.supervisorComment}
-                                            </div>
-                                        )}
-                                    </div>
-                                );
-                            })}
-                        </Card.Body>
+                                        );
+                                    })}
+                                </Card.Body>
+                            </div>
+                        </Collapse>
                     </Card>
                 )}
             </div>
@@ -387,14 +485,24 @@ export default function StudentCampaignViews({
                     <Card.Body className="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
                         <div>
                             <div className="fw-bold text-primary-emphasis mb-1">
-                                <i className="bi bi-sliders me-2" />
+                                <i className="bi bi-mortarboard me-2" />
                                 Етап вибору наукового керівника відкрито
                             </div>
                             <div className="small text-body-secondary">
-                                Перегляньте каталог керівників або скористайтеся двофазовим
-                                інтелектуальним підбором (TOPSIS), щоб порівняти кандидатів за
-                                вашими пріоритетами та подати заявку (до{' '}
-                                <strong>{campaign.maxActiveRequests}</strong> активних одночасно).
+                                Список керівників уже впорядковано за збалансованим профілем
+                                оцінювання. За потреби налаштуйте власні пріоритети ранжування,
+                                порівняйте обраних кандидатів та{' '}
+                                {campaign.maxActiveRequests > 1 ? (
+                                    <>
+                                        сформуйте чергу заявок за пріоритетом (до{' '}
+                                        <strong>{campaign.maxActiveRequests}</strong>): на розгляд
+                                        керівнику надсилається лише заявка <strong>#1</strong>, а
+                                        наступні активуються автоматично у разі відмови,
+                                        відкликання або заповнення квоти.
+                                    </>
+                                ) : (
+                                    <>подайте заявку обраному науковому керівнику.</>
+                                )}
                             </div>
                         </div>
                         {campaign.selectionEndsAt && (
@@ -411,353 +519,405 @@ export default function StudentCampaignViews({
                 <Card className="border-0 shadow-sm">
                     <Card.Header className="bg-white py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
                         <div className="d-flex align-items-center gap-2">
-                            <h5 className="mb-0 fw-bold fs-6">Мої заявки на керівництво</h5>
+                            <h5 className="mb-0 fw-bold fs-6">
+                                {campaign.maxActiveRequests > 1
+                                    ? 'Моя черга заявок на керівництво'
+                                    : 'Мої заявки на керівництво'}
+                            </h5>
                             <Badge
                                 bg={limitReached ? 'warning' : 'primary-subtle'}
                                 text={limitReached ? 'dark' : 'primary'}
                             >
-                                Активних: {pendingRequests.length} / {campaign.maxActiveRequests}
+                                У черзі: {activeQueue.length} / {campaign.maxActiveRequests}
                             </Badge>
                         </div>
                         {limitReached && (
                             <span className="small text-muted">
-                                Досягнуто ліміт активних заявок. Щоб подати нову, відкличте одну з
-                                поточних.
+                                Досягнуто ліміт черги заявок. Щоб додати іншого керівника,
+                                приберіть або відкличте одну з поточних.
                             </span>
                         )}
                     </Card.Header>
                     <Card.Body>
-                        {myRequests.length === 0 ? (
+                        {activeQueue.length === 0 && historyRequests.length === 0 ? (
                             <div className="text-muted small text-center py-2">
                                 Ви ще не подавали заявок у цій кампанії. Оберіть наукового
                                 керівника нижче та натисніть «Подати заявку».
                             </div>
                         ) : (
                             <div className="d-flex flex-column gap-3">
-                                {myRequests.map((req) => {
-                                    const meta = SUPERVISION_REQUEST_STATUS_META[req.status];
-                                    const isPending = req.status === 'pending';
-                                    return (
-                                        <div
-                                            key={req.id}
-                                            className="border rounded-3 p-3 d-flex flex-column gap-2"
-                                        >
-                                            <div className="d-flex flex-wrap align-items-start justify-content-between gap-2">
-                                                <div>
-                                                    <div className="fw-bold">
-                                                        {formatFullName(req.supervisor)}
-                                                    </div>
-                                                    <div className="small text-muted">
-                                                        {[
-                                                            req.supervisor.departmentShortName ||
-                                                                req.supervisor.departmentName,
-                                                            req.supervisor.position,
-                                                            req.supervisor.academicDegree,
-                                                        ]
-                                                            .filter(Boolean)
-                                                            .join(' · ')}
-                                                    </div>
-                                                </div>
-                                                <div className="d-flex align-items-center gap-2">
-                                                    <Badge bg={meta.badgeBg}>
-                                                        <i className={`bi ${meta.icon} me-1`} />
-                                                        {meta.label}
-                                                    </Badge>
-                                                    {isPending && (
-                                                        <Button
-                                                            size="sm"
-                                                            variant="outline-secondary"
-                                                            disabled={withdrawingId === req.id}
-                                                            onClick={() => handleWithdraw(req.id)}
-                                                        >
-                                                            {withdrawingId === req.id ? (
-                                                                <Spinner size="sm" />
+                                {activeQueue.length > 0 ? (
+                                    <div className="d-flex flex-column gap-3">
+                                        {activeQueue.map((req) => {
+                                            const isPending = req.status === 'pending';
+                                            const queuedIdx = queuedRequests.findIndex(
+                                                (q) => q.id === req.id,
+                                            );
+                                            const supInfo = supervisorById.get(
+                                                req.supervisor.userId,
+                                            );
+                                            const queuedSupervisorFull =
+                                                !isPending &&
+                                                supInfo !== undefined &&
+                                                supInfo.remainingSlots !== null &&
+                                                supInfo.remainingSlots <= 0;
+
+                                            return (
+                                                <div
+                                                    key={req.id}
+                                                    className={`border rounded-3 p-3 d-flex flex-column gap-2 ${
+                                                        isPending
+                                                            ? 'border-primary-subtle bg-primary-subtle bg-opacity-10'
+                                                            : ''
+                                                    }`}
+                                                >
+                                                    <div className="d-flex flex-wrap align-items-start justify-content-between gap-2">
+                                                        <div className="d-flex align-items-start gap-2">
+                                                            <Badge
+                                                                bg={
+                                                                    isPending
+                                                                        ? 'primary'
+                                                                        : 'secondary'
+                                                                }
+                                                                className="mt-1 px-2 py-1"
+                                                                title={`Пріоритет #${req.priority}`}
+                                                            >
+                                                                #{req.priority}
+                                                            </Badge>
+                                                            <div>
+                                                                <div className="fw-bold">
+                                                                    <Link
+                                                                        to={`/users/${req.supervisor.userId}`}
+                                                                        className="entity-link"
+                                                                    >
+                                                                        {formatFullName(
+                                                                            req.supervisor,
+                                                                        )}
+                                                                    </Link>
+                                                                </div>
+                                                                <div className="small text-muted">
+                                                                    {[
+                                                                        req.supervisor
+                                                                            .departmentShortName ||
+                                                                            req.supervisor
+                                                                                .departmentName,
+                                                                        req.supervisor.position,
+                                                                        req.supervisor
+                                                                            .academicDegree,
+                                                                    ]
+                                                                        .filter(Boolean)
+                                                                        .join(' · ')}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <div className="d-flex flex-wrap align-items-center gap-2">
+                                                            {isPending ? (
+                                                                <Badge bg="primary">
+                                                                    <i className="bi bi-hourglass-split me-1" />
+                                                                    На розгляді у керівника
+                                                                </Badge>
                                                             ) : (
-                                                                <>
-                                                                    <i className="bi bi-arrow-return-left me-1" />
-                                                                    Відкликати
-                                                                </>
+                                                                <Badge bg="info" text="dark">
+                                                                    <i className="bi bi-clock-history me-1" />
+                                                                    У черзі · резерв
+                                                                </Badge>
                                                             )}
-                                                        </Button>
-                                                    )}
-                                                </div>
-                                            </div>
 
-                                            {req.proposedTitleUk && (
-                                                <div className="small">
-                                                    <span className="text-muted">
-                                                        Орієнтовна тема:{' '}
-                                                    </span>
-                                                    <span className="fw-medium">
-                                                        {req.proposedTitleUk}
-                                                    </span>
-                                                </div>
-                                            )}
+                                                            {!isPending &&
+                                                                queuedRequests.length > 1 && (
+                                                                    <ButtonGroup size="sm">
+                                                                        <Button
+                                                                            variant="outline-secondary"
+                                                                            disabled={
+                                                                                reordering ||
+                                                                                withdrawingId !==
+                                                                                    null ||
+                                                                                queuedIdx <= 0
+                                                                            }
+                                                                            onClick={() =>
+                                                                                handleReorderQueued(
+                                                                                    queuedIdx,
+                                                                                    queuedIdx - 1,
+                                                                                )
+                                                                            }
+                                                                            title="Підвищити пріоритет у черзі"
+                                                                            aria-label="Підвищити пріоритет"
+                                                                        >
+                                                                            <i className="bi bi-arrow-up" />
+                                                                        </Button>
+                                                                        <Button
+                                                                            variant="outline-secondary"
+                                                                            disabled={
+                                                                                reordering ||
+                                                                                withdrawingId !==
+                                                                                    null ||
+                                                                                queuedIdx < 0 ||
+                                                                                queuedIdx >=
+                                                                                    queuedRequests.length -
+                                                                                        1
+                                                                            }
+                                                                            onClick={() =>
+                                                                                handleReorderQueued(
+                                                                                    queuedIdx,
+                                                                                    queuedIdx + 1,
+                                                                                )
+                                                                            }
+                                                                            title="Знизити пріоритет у черзі"
+                                                                            aria-label="Знизити пріоритет"
+                                                                        >
+                                                                            <i className="bi bi-arrow-down" />
+                                                                        </Button>
+                                                                    </ButtonGroup>
+                                                                )}
 
-                                            {req.motivationMessage && (
-                                                <div
-                                                    className="small text-body-secondary"
-                                                    style={{ whiteSpace: 'pre-line' }}
-                                                >
-                                                    {req.motivationMessage}
-                                                </div>
-                                            )}
-
-                                            {req.supervisorComment && (
-                                                <div
-                                                    className="small bg-light rounded-2 p-2 border-start border-3 border-secondary"
-                                                    style={{ whiteSpace: 'pre-line' }}
-                                                >
-                                                    <div className="fw-semibold text-muted mb-1">
-                                                        Коментар керівника:
+                                                            <Button
+                                                                size="sm"
+                                                                variant="outline-secondary"
+                                                                disabled={
+                                                                    reordering ||
+                                                                    withdrawingId === req.id
+                                                                }
+                                                                title={
+                                                                    isPending &&
+                                                                    queuedRequests.length > 0
+                                                                        ? 'Після відкликання наступна заявка з черги (#2) автоматично піде на розгляд'
+                                                                        : undefined
+                                                                }
+                                                                onClick={() => handleWithdraw(req)}
+                                                            >
+                                                                {withdrawingId === req.id ? (
+                                                                    <Spinner size="sm" />
+                                                                ) : isPending ? (
+                                                                    <>
+                                                                        <i className="bi bi-arrow-return-left me-1" />
+                                                                        Відкликати
+                                                                    </>
+                                                                ) : (
+                                                                    <>
+                                                                        <i className="bi bi-x-lg me-1" />
+                                                                        Прибрати
+                                                                    </>
+                                                                )}
+                                                            </Button>
+                                                        </div>
                                                     </div>
-                                                    {req.supervisorComment}
-                                                </div>
-                                            )}
 
-                                            <div className="small text-muted d-flex flex-wrap gap-3">
-                                                <span>
-                                                    Подано: {formatDateTimeShort(req.createdAt)}
-                                                </span>
-                                                {req.decidedAt && (
-                                                    <span>
-                                                        Рішення:{' '}
-                                                        {formatDateTimeShort(req.decidedAt)}
-                                                    </span>
-                                                )}
+                                                    {queuedSupervisorFull && (
+                                                        <div className="small text-warning-emphasis bg-warning-subtle rounded-2 px-2 py-1">
+                                                            <i className="bi bi-exclamation-triangle me-1" />
+                                                            У цього керівника наразі немає вільних
+                                                            місць. Якщо місця не з’являться до
+                                                            переходу черги, заявку буде автоматично
+                                                            пропущено.
+                                                        </div>
+                                                    )}
+
+                                                    {req.proposedTitleUk && (
+                                                        <div className="small">
+                                                            <span className="text-muted">
+                                                                Орієнтовна тема:{' '}
+                                                            </span>
+                                                            <span className="fw-medium">
+                                                                {req.proposedTitleUk}
+                                                            </span>
+                                                        </div>
+                                                    )}
+
+                                                    {req.motivationMessage && (
+                                                        <div
+                                                            className="small text-body-secondary"
+                                                            style={{ whiteSpace: 'pre-line' }}
+                                                        >
+                                                            {req.motivationMessage}
+                                                        </div>
+                                                    )}
+
+                                                    <div className="small text-muted d-flex flex-wrap gap-3">
+                                                        {isPending ? (
+                                                            <span>
+                                                                Передано на розгляд:{' '}
+                                                                {formatDateTimeShort(
+                                                                    req.activatedAt ??
+                                                                        req.createdAt,
+                                                                )}
+                                                            </span>
+                                                        ) : (
+                                                            <span>
+                                                                Додано в чергу:{' '}
+                                                                {formatDateTimeShort(req.createdAt)}{' '}
+                                                                · Керівник побачить заявку після
+                                                                переходу черги
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                ) : (
+                                    <div className="text-muted small text-center py-1">
+                                        У вас немає активних заявок у черзі. Оберіть наукового
+                                        керівника нижче та натисніть «Подати заявку».
+                                    </div>
+                                )}
+
+                                {historyRequests.length > 0 && (
+                                    <div className="pt-3 border-top">
+                                        <button
+                                            type="button"
+                                            className="btn btn-link p-0 text-decoration-none d-flex align-items-center justify-content-between w-100 text-muted"
+                                            onClick={() => setShowRequestHistory((prev) => !prev)}
+                                            aria-expanded={showRequestHistory}
+                                            aria-controls="student-request-history-collapse"
+                                        >
+                                            <span className="small fw-semibold text-uppercase">
+                                                <i className="bi bi-clock-history me-1" />
+                                                Історія заявок ({historyRequests.length})
+                                            </span>
+                                            <span className="small">
+                                                {showRequestHistory ? 'Згорнути' : 'Показати'}
+                                                <i
+                                                    className={`bi ${showRequestHistory ? 'bi-chevron-up' : 'bi-chevron-down'} ms-1`}
+                                                />
+                                            </span>
+                                        </button>
+
+                                        <Collapse in={showRequestHistory}>
+                                            <div id="student-request-history-collapse">
+                                                <div className="d-flex flex-column gap-3 pt-3">
+                                                    {historyRequests.map((req) => {
+                                                        const meta =
+                                                            SUPERVISION_REQUEST_STATUS_META[
+                                                                req.status
+                                                            ];
+                                                        return (
+                                                            <div
+                                                                key={req.id}
+                                                                className="border rounded-3 p-3 d-flex flex-column gap-2 bg-light bg-opacity-50"
+                                                            >
+                                                                <div className="d-flex flex-wrap align-items-start justify-content-between gap-2">
+                                                                    <div>
+                                                                        <div className="fw-bold">
+                                                                            <Link
+                                                                                to={`/users/${req.supervisor.userId}`}
+                                                                                className="entity-link"
+                                                                            >
+                                                                                {formatFullName(
+                                                                                    req.supervisor,
+                                                                                )}
+                                                                            </Link>
+                                                                        </div>
+                                                                        <div className="small text-muted">
+                                                                            {[
+                                                                                req.supervisor
+                                                                                    .departmentShortName ||
+                                                                                    req.supervisor
+                                                                                        .departmentName,
+                                                                                req.supervisor
+                                                                                    .position,
+                                                                                req.supervisor
+                                                                                    .academicDegree,
+                                                                            ]
+                                                                                .filter(Boolean)
+                                                                                .join(' · ')}
+                                                                        </div>
+                                                                    </div>
+                                                                    <Badge
+                                                                        bg={meta.badgeBg}
+                                                                        text={meta.badgeText}
+                                                                    >
+                                                                        <i
+                                                                            className={`bi ${meta.icon} me-1`}
+                                                                        />
+                                                                        {meta.label}
+                                                                    </Badge>
+                                                                </div>
+
+                                                                {req.statusReason && (
+                                                                    <div className="small text-muted">
+                                                                        <i className="bi bi-info-circle me-1" />
+                                                                        {req.statusReason}
+                                                                    </div>
+                                                                )}
+
+                                                                {req.proposedTitleUk && (
+                                                                    <div className="small">
+                                                                        <span className="text-muted">
+                                                                            Орієнтовна тема:{' '}
+                                                                        </span>
+                                                                        <span className="fw-medium">
+                                                                            {req.proposedTitleUk}
+                                                                        </span>
+                                                                    </div>
+                                                                )}
+
+                                                                {req.supervisorComment && (
+                                                                    <div
+                                                                        className="small bg-white rounded-2 p-2 border-start border-3 border-secondary"
+                                                                        style={{
+                                                                            whiteSpace: 'pre-line',
+                                                                        }}
+                                                                    >
+                                                                        <div className="fw-semibold text-muted mb-1">
+                                                                            Коментар керівника:
+                                                                        </div>
+                                                                        {req.supervisorComment}
+                                                                    </div>
+                                                                )}
+
+                                                                <div className="small text-muted d-flex flex-wrap gap-3">
+                                                                    <span>
+                                                                        Подано:{' '}
+                                                                        {formatDateTimeShort(
+                                                                            req.createdAt,
+                                                                        )}
+                                                                    </span>
+                                                                    {req.decidedAt && (
+                                                                        <span>
+                                                                            Завершено:{' '}
+                                                                            {formatDateTimeShort(
+                                                                                req.decidedAt,
+                                                                            )}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
                                             </div>
-                                        </div>
-                                    );
-                                })}
+                                        </Collapse>
+                                    </div>
+                                )}
                             </div>
                         )}
                     </Card.Body>
                 </Card>
 
-                <Nav
-                    variant="tabs"
-                    activeKey={selectionTab}
-                    onSelect={(k) => {
-                        if (k === 'catalog' || k === 'topsis') setSelectionTab(k);
-                    }}
-                >
-                    <Nav.Item>
-                        <Nav.Link eventKey="catalog">
-                            <i className="bi bi-grid me-2" />
-                            Каталог керівників ({supervisors.length})
-                        </Nav.Link>
-                    </Nav.Item>
-                    <Nav.Item>
-                        <Nav.Link eventKey="topsis">
-                            <i className="bi bi-stars me-2" />
-                            Інтелектуальний підбір (TOPSIS)
-                        </Nav.Link>
-                    </Nav.Item>
-                </Nav>
-
-                {selectionTab === 'topsis' ? (
-                    <TopsisSelectionView
-                        campaignId={campaign.id}
-                        supervisors={supervisors}
-                        maxActiveRequests={campaign.maxActiveRequests}
-                        pendingSupervisorIds={pendingSupervisorIds}
-                        limitReached={limitReached}
-                        onRequestSupervisor={openRequestModal}
-                    />
-                ) : (
-                    <>
-                        <div className="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
-                            <h5 className="fw-bold mb-0">
-                                Доступні наукові керівники ({filteredSupervisors.length})
-                            </h5>
-                            <div className="d-flex flex-column flex-sm-row align-items-sm-center gap-2">
-                                <div style={{ minWidth: '240px' }}>
-                                    <SearchInput
-                                        size="sm"
-                                        value={searchQuery}
-                                        onCommit={setSearchQuery}
-                                        placeholder="ПІБ, кафедра, напрям…"
-                                    />
-                                </div>
-                                <Form.Check
-                                    type="switch"
-                                    id="only-available-sup"
-                                    label="Лише з вільними місцями"
-                                    checked={onlyAvailable}
-                                    onChange={(e) => setOnlyAvailable(e.target.checked)}
-                                    className="small mb-0 text-nowrap"
-                                />
-                            </div>
-                        </div>
-
-                        {filteredSupervisors.length === 0 ? (
-                            <Card className="border-0 shadow-sm">
-                                <Card.Body className="text-center py-5 text-muted">
-                                    <i className="bi bi-people fs-1 d-block mb-2" />
-                                    За заданими критеріями наукових керівників не знайдено.
-                                </Card.Body>
-                            </Card>
-                        ) : (
-                            <>
-                                <Row className="g-3">
-                                    {visibleSupervisors.map((sup) => {
-                                        const isFull =
-                                            sup.remainingSlots !== null && sup.remainingSlots <= 0;
-                                        const alreadyRequested = pendingSupervisorIds.has(
-                                            sup.userId,
-                                        );
-                                        const disableApply = isFull || limitReached;
-                                        const disabledTitle = isFull
-                                            ? 'У цього керівника наразі немає вільних місць'
-                                            : limitReached
-                                              ? `Досягнуто ліміт активних заявок (${campaign.maxActiveRequests})`
-                                              : undefined;
-
-                                        return (
-                                            <Col key={sup.userId} md={6} lg={4}>
-                                                <Card className="h-100 border-0 shadow-sm">
-                                                    <Card.Body className="d-flex flex-column justify-content-between">
-                                                        <div>
-                                                            <div className="d-flex align-items-start justify-content-between gap-2 mb-2">
-                                                                <h6 className="fw-bold mb-0">
-                                                                    {formatFullName(sup)}
-                                                                </h6>
-                                                                {sup.effectiveQuota === null ? (
-                                                                    <Badge
-                                                                        bg="success-subtle"
-                                                                        text="success"
-                                                                    >
-                                                                        Без ліміту
-                                                                    </Badge>
-                                                                ) : isFull ? (
-                                                                    <Badge bg="secondary">
-                                                                        Місць немає
-                                                                    </Badge>
-                                                                ) : (
-                                                                    <Badge
-                                                                        bg="primary-subtle"
-                                                                        text="primary"
-                                                                    >
-                                                                        Вільно {sup.remainingSlots}{' '}
-                                                                        з {sup.effectiveQuota}
-                                                                    </Badge>
-                                                                )}
-                                                            </div>
-
-                                                            {(sup.academicDegree ||
-                                                                sup.academicTitle ||
-                                                                sup.position) && (
-                                                                <div className="small text-muted mb-2">
-                                                                    {[
-                                                                        sup.position,
-                                                                        sup.academicDegree,
-                                                                        sup.academicTitle,
-                                                                    ]
-                                                                        .filter(Boolean)
-                                                                        .join(' · ')}
-                                                                </div>
-                                                            )}
-
-                                                            {sup.department && (
-                                                                <div className="small mb-2">
-                                                                    <i className="bi bi-building me-1 text-muted" />
-                                                                    {sup.department.shortName
-                                                                        ? `${sup.department.shortName} — `
-                                                                        : ''}
-                                                                    {sup.department.name}
-                                                                    {sup.isExternal && (
-                                                                        <Badge
-                                                                            bg="info-subtle"
-                                                                            text="info"
-                                                                            className="ms-1 fw-normal"
-                                                                        >
-                                                                            Зовнішній
-                                                                        </Badge>
-                                                                    )}
-                                                                </div>
-                                                            )}
-
-                                                            {sup.researchInterests && (
-                                                                <div className="small text-body-secondary mb-2">
-                                                                    <i className="bi bi-lightbulb me-1 text-warning" />
-                                                                    {sup.researchInterests}
-                                                                </div>
-                                                            )}
-
-                                                            {sup.note && (
-                                                                <div className="small text-muted bg-light rounded-2 p-2 mb-2">
-                                                                    <i className="bi bi-bookmark-star me-1 text-primary" />
-                                                                    {sup.note}
-                                                                </div>
-                                                            )}
-                                                        </div>
-
-                                                        <div className="pt-2 mt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2">
-                                                            <span className="small text-muted text-truncate">
-                                                                <i className="bi bi-envelope me-1" />
-                                                                {sup.email}
-                                                            </span>
-
-                                                            {alreadyRequested ? (
-                                                                <Badge
-                                                                    bg="primary-subtle"
-                                                                    text="primary"
-                                                                >
-                                                                    <i className="bi bi-hourglass-split me-1" />
-                                                                    Заявку надіслано
-                                                                </Badge>
-                                                            ) : (
-                                                                <Button
-                                                                    size="sm"
-                                                                    variant={
-                                                                        disableApply
-                                                                            ? 'outline-secondary'
-                                                                            : 'primary'
-                                                                    }
-                                                                    disabled={disableApply}
-                                                                    title={disabledTitle}
-                                                                    onClick={() =>
-                                                                        openRequestModal(sup)
-                                                                    }
-                                                                >
-                                                                    <i className="bi bi-send me-1" />
-                                                                    Подати заявку
-                                                                </Button>
-                                                            )}
-                                                        </div>
-                                                    </Card.Body>
-                                                </Card>
-                                            </Col>
-                                        );
-                                    })}
-                                </Row>
-                                {hasMoreSupervisors && (
-                                    <div className="text-center">
-                                        <div ref={supervisorsSentinelRef} />
-                                        <Button
-                                            size="sm"
-                                            variant="outline-secondary"
-                                            onClick={loadMoreSupervisors}
-                                        >
-                                            Показати ще {nextSupervisorsBatch} (залишилось{' '}
-                                            {remainingSupervisorsCount})
-                                        </Button>
-                                    </div>
-                                )}
-                            </>
-                        )}
-                    </>
-                )}
+                <TopsisSelectionView
+                    campaignId={campaign.id}
+                    supervisors={supervisors}
+                    maxActiveRequests={campaign.maxActiveRequests}
+                    activeRequestBySupervisorId={activeRequestBySupervisorId}
+                    nextPriority={nextPriority}
+                    limitReached={limitReached}
+                    onRequestSupervisor={openRequestModal}
+                />
 
                 {selectedSupervisor && (
                     <SubmitRequestModal
                         campaignId={campaign.id}
                         supervisor={selectedSupervisor}
+                        nextPriority={nextPriority}
+                        maxActiveRequests={campaign.maxActiveRequests}
                         onHide={() => setSelectedSupervisor(null)}
                         onSubmitted={(next) => {
+                            const createdPriority = nextPriority;
                             onWorkspaceUpdated(next);
                             setActionSuccess(
-                                `Заявку науковому керівнику ${formatFullName(selectedSupervisor)} успішно надіслано.`,
+                                createdPriority === 1
+                                    ? `Заявку науковому керівнику ${formatFullName(selectedSupervisor)} успішно надіслано на розгляд (#1).`
+                                    : `Резервну заявку науковому керівнику ${formatFullName(selectedSupervisor)} додано до черги (пріоритет #${createdPriority}).`,
                             );
                         }}
                     />
@@ -860,7 +1020,7 @@ export default function StudentCampaignViews({
                                         Роботу зафіксовано в архіві кампанії. Якщо роботу успішно
                                         захищено, нижче ви можете залишити анонімний відгук про
                                         співпрацю з науковим керівником — він допоможе наступним
-                                        потокам студентів під час підбору керівника (TOPSIS).
+                                        потокам студентів під час вибору наукового керівника.
                                     </div>
                                 </Alert>
                             )}
@@ -875,7 +1035,12 @@ export default function StudentCampaignViews({
                                 Науковий керівник
                             </div>
                             <h5 className="fw-bold mb-1">
-                                {formatFullName(myThesis.supervisor)}
+                                <Link
+                                    to={`/users/${myThesis.supervisor.userId}`}
+                                    className="entity-link"
+                                >
+                                    {formatFullName(myThesis.supervisor)}
+                                </Link>
                             </h5>
                             {(myThesis.supervisor.position ||
                                 myThesis.supervisor.academicDegree ||

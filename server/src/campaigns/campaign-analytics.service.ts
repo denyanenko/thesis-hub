@@ -170,6 +170,7 @@ export class CampaignAnalyticsService {
               supervisorUserId: supervisorReviews.supervisorUserId,
               criterionId: supervisorReviewScores.criterionId,
               avgScore: sql<number>`avg(${supervisorReviewScores.score})::double precision`,
+              ratingsCount: sql<number>`count(*)::int`,
             })
             .from(supervisorReviewScores)
             .innerJoin(
@@ -202,16 +203,23 @@ export class CampaignAnalyticsService {
       ]),
     );
 
-    const scoreAvgBySup = new Map<number, Map<number, number>>();
+    const scoreAvgBySup = new Map<
+      number,
+      Map<number, { avgScore: number; ratingsCount: number }>
+    >();
     for (const row of scoreAggRows) {
       const avgNum = Number(row.avgScore);
+      const countNum = Number(row.ratingsCount ?? 0);
       if (!Number.isFinite(avgNum)) continue;
       let byCrit = scoreAvgBySup.get(row.supervisorUserId);
       if (!byCrit) {
         byCrit = new Map();
         scoreAvgBySup.set(row.supervisorUserId, byCrit);
       }
-      byCrit.set(row.criterionId, avgNum);
+      byCrit.set(row.criterionId, {
+        avgScore: avgNum,
+        ratingsCount: Number.isFinite(countNum) && countNum > 0 ? countNum : 0,
+      });
     }
 
     const supervisorsAnalytics: CampaignSupervisorAnalyticsItem[] =
@@ -244,15 +252,28 @@ export class CampaignAnalyticsService {
               : null,
         };
 
+        let weightedScoreSum = 0;
+        let totalRatingsCount = 0;
+
         for (const rc of activeCriteriaRows) {
-          const avgScore = supScores?.get(rc.id);
+          const scoreStat = supScores?.get(rc.id);
+          if (scoreStat && scoreStat.ratingsCount > 0) {
+            weightedScoreSum += scoreStat.avgScore * scoreStat.ratingsCount;
+            totalRatingsCount += scoreStat.ratingsCount;
+          }
           metrics[`review_${rc.id}`] =
-            avgScore !== undefined ? roundMetric(avgScore, 2) : null;
+            scoreStat !== undefined ? roundMetric(scoreStat.avgScore, 2) : null;
         }
+
+        const overallReviewScore =
+          totalRatingsCount > 0
+            ? roundMetric(weightedScoreSum / totalRatingsCount, 2)
+            : null;
 
         return {
           userId: sup.userId,
           reviewsCount,
+          overallReviewScore,
           historicalDefendedCount,
           metrics,
         };

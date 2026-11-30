@@ -94,7 +94,7 @@ describe('CampaignAnalyticsService', () => {
     service = new CampaignAnalyticsService(db, campaignsService);
   });
 
-  it('aggregates C1-C4 and dynamic review criteria via SQL GROUP BY with null for missing data', async () => {
+  it('aggregates C1-C4, dynamic review criteria, and overallReviewScore via SQL GROUP BY with null for missing data', async () => {
     selectQueue.push(
       [
         {
@@ -104,6 +104,14 @@ describe('CampaignAnalyticsService', () => {
           description: null,
           direction: 'max',
           sortOrder: 50,
+        },
+        {
+          id: 2,
+          code: 'C6',
+          name: 'Чіткість вимог',
+          description: null,
+          direction: 'max',
+          sortOrder: 60,
         },
       ],
       [
@@ -115,31 +123,39 @@ describe('CampaignAnalyticsService', () => {
         },
       ],
       [{ supervisorUserId: 101, reviewsCount: 2 }],
-      [{ supervisorUserId: 101, criterionId: 1, avgScore: 4.5 }],
+      [
+        { supervisorUserId: 101, criterionId: 1, avgScore: 4.5, ratingsCount: 2 },
+        { supervisorUserId: 101, criterionId: 2, avgScore: 4, ratingsCount: 1 },
+      ],
     );
 
     const res = await service.getCampaignAnalytics(10, 50, 'student');
-    expect(res.criteria).toHaveLength(5);
+    expect(res.criteria).toHaveLength(6);
 
     const sup101 = res.supervisors.find((s) => s.userId === 101);
     expect(sup101?.historicalDefendedCount).toBe(2);
     expect(sup101?.reviewsCount).toBe(2);
+    // (4.5 * 2 + 4 * 1) / 3 = 13 / 3 = 4.33
+    expect(sup101?.overallReviewScore).toBe(4.33);
     expect(sup101?.metrics).toEqual({
       C1: 25,
       C2: 12,
       C3: 90,
       C4: 90,
       review_1: 4.5,
+      review_2: 4,
     });
 
     const sup102 = res.supervisors.find((s) => s.userId === 102);
     expect(sup102?.reviewsCount).toBe(0);
+    expect(sup102?.overallReviewScore).toBeNull();
     expect(sup102?.metrics).toEqual({
       C1: 5,
       C2: 0,
       C3: null,
       C4: null,
       review_1: null,
+      review_2: null,
     });
   });
 

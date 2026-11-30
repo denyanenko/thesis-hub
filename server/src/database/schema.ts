@@ -59,6 +59,7 @@ export const thesisStatus = pgEnum('thesis_status', [
     'withdrawn',
 ]);
 export const supervisionRequestStatus = pgEnum('supervision_request_status', [
+    'queued',
     'pending',
     'accepted',
     'rejected',
@@ -851,10 +852,16 @@ export const supervisionRequests = pgTable(
         supervisorUserId: bigint('supervisor_user_id', {
             mode: 'number',
         }).notNull(),
-        status: supervisionRequestStatus('status').default('pending').notNull(),
+        status: supervisionRequestStatus('status').default('queued').notNull(),
+        priority: smallint('priority').default(1).notNull(),
         proposedTitleUk: text('proposed_title_uk'),
         motivationMessage: text('motivation_message'),
         supervisorComment: text('supervisor_comment'),
+        statusReason: text('status_reason'),
+        activatedAt: timestamp('activated_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
         decidedAt: timestamp('decided_at', {
             withTimezone: true,
             mode: 'string',
@@ -882,9 +889,15 @@ export const supervisionRequests = pgTable(
             foreignColumns: [supervisors.userId],
             name: 'supervision_requests_supervisor_user_id_fkey',
         }).onDelete('restrict'),
-        uniqueIndex('uq_supervision_requests_pending_pair')
-            .on(table.campaignId, table.studentUserId, table.supervisorUserId)
+        uniqueIndex('uq_supervision_requests_one_pending_per_student')
+            .on(table.campaignId, table.studentUserId)
             .where(sql`status = 'pending'`),
+        uniqueIndex('uq_supervision_requests_active_pair')
+            .on(table.campaignId, table.studentUserId, table.supervisorUserId)
+            .where(sql`status IN ('queued', 'pending')`),
+        index('idx_supervision_requests_student_active_queue')
+            .on(table.campaignId, table.studentUserId, table.priority, table.id)
+            .where(sql`status IN ('queued', 'pending')`),
         index('idx_supervision_requests_campaign_student').on(
             table.campaignId,
             table.studentUserId,
@@ -896,6 +909,7 @@ export const supervisionRequests = pgTable(
         ),
         index('idx_supervision_requests_student').on(table.studentUserId),
         index('idx_supervision_requests_supervisor').on(table.supervisorUserId),
+        check('chk_supervision_requests_priority_positive', sql`priority >= 1`),
         check(
             'chk_supervision_requests_proposed_title_not_blank',
             sql`proposed_title_uk IS NULL OR length(btrim(proposed_title_uk)) > 0`,
@@ -909,8 +923,16 @@ export const supervisionRequests = pgTable(
             sql`supervisor_comment IS NULL OR length(btrim(supervisor_comment)) > 0`,
         ),
         check(
+            'chk_supervision_requests_status_reason_not_blank',
+            sql`status_reason IS NULL OR length(btrim(status_reason)) > 0`,
+        ),
+        check(
             'chk_supervision_requests_decided_at_consistency',
-            sql`(status = 'pending' AND decided_at IS NULL) OR (status <> 'pending' AND decided_at IS NOT NULL)`,
+            sql`(status IN ('queued', 'pending') AND decided_at IS NULL) OR (status NOT IN ('queued', 'pending') AND decided_at IS NOT NULL)`,
+        ),
+        check(
+            'chk_supervision_requests_activated_at_consistency',
+            sql`(status = 'queued' AND activated_at IS NULL) OR (status IN ('pending', 'accepted', 'rejected') AND activated_at IS NOT NULL) OR (status IN ('withdrawn', 'expired'))`,
         ),
     ],
 );

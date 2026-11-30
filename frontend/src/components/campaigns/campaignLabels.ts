@@ -70,12 +70,18 @@ export const THESIS_STATUS_META: Record<
 
 export const SUPERVISION_REQUEST_STATUS_META: Record<
     SupervisionRequestStatus,
-    { label: string; badgeBg: string; icon: string }
+    { label: string; badgeBg: string; badgeText?: string; icon: string }
 > = {
     pending: {
-        label: 'Очікує розгляду',
+        label: 'На розгляді',
         badgeBg: 'primary',
         icon: 'bi-hourglass-split',
+    },
+    queued: {
+        label: 'У черзі',
+        badgeBg: 'info',
+        badgeText: 'dark',
+        icon: 'bi-clock-history',
     },
     accepted: {
         label: 'Прийнято',

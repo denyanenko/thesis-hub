@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
@@ -37,6 +38,11 @@ export default function AdminCampaignRequestsSection({
         [requests],
     );
 
+    const queuedCount = useMemo(
+        () => requests.filter((r) => r.status === 'queued').length,
+        [requests],
+    );
+
     const filteredRequests = useMemo(() => {
         const needle = searchQuery.trim().toLocaleLowerCase('uk');
         return requests.filter((req) => {
@@ -52,6 +58,7 @@ export default function AdminCampaignRequestsSection({
                 req.proposedTitleUk,
                 req.motivationMessage,
                 req.supervisorComment,
+                req.statusReason,
             ]
                 .filter(Boolean)
                 .join(' ')
@@ -86,7 +93,12 @@ export default function AdminCampaignRequestsSection({
                     </Badge>
                     {pendingCount > 0 && (
                         <Badge bg="primary" pill>
-                            Очікують розгляду: {pendingCount}
+                            На розгляді: {pendingCount}
+                        </Badge>
+                    )}
+                    {queuedCount > 0 && (
+                        <Badge bg="info" text="dark" pill>
+                            У черзі: {queuedCount}
                         </Badge>
                     )}
                 </div>
@@ -113,8 +125,9 @@ export default function AdminCampaignRequestsSection({
                         >
                             <option value="all">Усі статуси ({requests.length})</option>
                             <option value="pending">
-                                Очікують розгляду ({pendingCount})
+                                На розгляді ({pendingCount})
                             </option>
+                            <option value="queued">У черзі ({queuedCount})</option>
                             <option value="accepted">Прийняті</option>
                             <option value="rejected">Відхилені</option>
                             <option value="withdrawn">Відкликані</option>
@@ -138,7 +151,7 @@ export default function AdminCampaignRequestsSection({
                                 <th>Студент</th>
                                 <th>Науковий керівник</th>
                                 <th>Орієнтовна тема / коментар</th>
-                                <th>Статус</th>
+                                <th>Статус і пріоритет</th>
                                 <th>Подано</th>
                             </tr>
                         </thead>
@@ -149,7 +162,12 @@ export default function AdminCampaignRequestsSection({
                                     <tr key={req.id}>
                                         <td>
                                             <div className="fw-semibold">
-                                                {formatFullName(req.student)}
+                                                <Link
+                                                    to={`/users/${req.student.userId}`}
+                                                    className="entity-link"
+                                                >
+                                                    {formatFullName(req.student)}
+                                                </Link>
                                             </div>
                                             <div className="small text-muted">
                                                 {req.student.groupName ?? 'Без групи'} ·{' '}
@@ -158,7 +176,12 @@ export default function AdminCampaignRequestsSection({
                                         </td>
                                         <td>
                                             <div className="fw-semibold">
-                                                {formatFullName(req.supervisor)}
+                                                <Link
+                                                    to={`/users/${req.supervisor.userId}`}
+                                                    className="entity-link"
+                                                >
+                                                    {formatFullName(req.supervisor)}
+                                                </Link>
                                             </div>
                                             {req.supervisor.departmentShortName && (
                                                 <div className="small text-muted">
@@ -176,6 +199,12 @@ export default function AdminCampaignRequestsSection({
                                                     Тему не запропоновано
                                                 </div>
                                             )}
+                                            {req.statusReason && (
+                                                <div className="small text-muted mt-1">
+                                                    <i className="bi bi-info-circle me-1" />
+                                                    {req.statusReason}
+                                                </div>
+                                            )}
                                             {req.supervisorComment && (
                                                 <div className="small text-muted mt-1">
                                                     <i className="bi bi-chat-left-text me-1" />
@@ -184,13 +213,30 @@ export default function AdminCampaignRequestsSection({
                                             )}
                                         </td>
                                         <td>
-                                            <Badge bg={meta.badgeBg}>
-                                                <i className={`bi ${meta.icon} me-1`} />
-                                                {meta.label}
-                                            </Badge>
+                                            <div className="d-flex flex-wrap align-items-center gap-1">
+                                                <Badge
+                                                    bg="light"
+                                                    text="dark"
+                                                    className="border"
+                                                    title={`Пріоритет #${req.priority}`}
+                                                >
+                                                    #{req.priority}
+                                                </Badge>
+                                                <Badge bg={meta.badgeBg} text={meta.badgeText}>
+                                                    <i className={`bi ${meta.icon} me-1`} />
+                                                    {meta.label}
+                                                </Badge>
+                                            </div>
                                         </td>
                                         <td className="small text-muted text-nowrap">
-                                            {formatDateTimeShort(req.createdAt)}
+                                            <div>{formatDateTimeShort(req.createdAt)}</div>
+                                            {req.activatedAt &&
+                                                req.activatedAt !== req.createdAt && (
+                                                    <div className="text-muted">
+                                                        Актив.:{' '}
+                                                        {formatDateTimeShort(req.activatedAt)}
+                                                    </div>
+                                                )}
                                         </td>
                                     </tr>
                                 );
@@ -206,24 +252,47 @@ export default function AdminCampaignRequestsSection({
                                     <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
                                         <div>
                                             <div className="fw-semibold">
-                                                {formatFullName(req.student)}
+                                                <Link
+                                                    to={`/users/${req.student.userId}`}
+                                                    className="entity-link"
+                                                >
+                                                    {formatFullName(req.student)}
+                                                </Link>
                                             </div>
                                             <div className="small text-muted">
                                                 {req.student.groupName ?? 'Без групи'}
                                             </div>
                                         </div>
-                                        <Badge bg={meta.badgeBg}>{meta.label}</Badge>
+                                        <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                                            <Badge bg="light" text="dark" className="border">
+                                                #{req.priority}
+                                            </Badge>
+                                            <Badge bg={meta.badgeBg} text={meta.badgeText}>
+                                                {meta.label}
+                                            </Badge>
+                                        </div>
                                     </div>
                                     <div className="small mb-1">
                                         <span className="text-muted">Керівник: </span>
                                         <span className="fw-semibold">
-                                            {formatFullName(req.supervisor)}
+                                            <Link
+                                                to={`/users/${req.supervisor.userId}`}
+                                                className="entity-link"
+                                            >
+                                                {formatFullName(req.supervisor)}
+                                            </Link>
                                         </span>
                                     </div>
                                     {req.proposedTitleUk && (
                                         <div className="small mb-1">
                                             <span className="text-muted">Тема: </span>
                                             {req.proposedTitleUk}
+                                        </div>
+                                    )}
+                                    {req.statusReason && (
+                                        <div className="small text-muted mt-1">
+                                            <i className="bi bi-info-circle me-1" />
+                                            {req.statusReason}
                                         </div>
                                     )}
                                     {req.supervisorComment && (
