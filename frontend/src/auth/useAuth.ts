@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as authApi from '../api/auth';
 import { ME_KEY } from '../api/auth';
+import { unregisterPushSubscription } from '../api/chats';
 import { ApiError } from '../api/client';
 import { AUTH_STALE_TIME_MS } from '../config';
+import { isWebPushSupported, unsubscribeBrowserFromWebPush } from '../utils/webPush';
 
 let manualLogout = false;
 export const isManualLogout = () => manualLogout;
@@ -36,6 +38,18 @@ export function useAuth() {
 
     const logout = async () => {
         try {
+            // На спільному ПК прибираємо Web Push підписку поточного браузера,
+            // щоб інший користувач не отримував сповіщення попереднього акаунта
+            if (isWebPushSupported()) {
+                try {
+                    const endpoint = await unsubscribeBrowserFromWebPush();
+                    if (endpoint) {
+                        await unregisterPushSubscription(endpoint);
+                    }
+                } catch {
+                    // Не блокуємо вихід із системи при збої відписки Web Push
+                }
+            }
             await authApi.logout();
         } finally {
             manualLogout = true;

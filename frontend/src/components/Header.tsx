@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import Badge from 'react-bootstrap/Badge';
 import Container from 'react-bootstrap/Container';
 import Dropdown from 'react-bootstrap/Dropdown';
 import Nav from 'react-bootstrap/Nav';
@@ -8,6 +9,7 @@ import NavDropdown from 'react-bootstrap/NavDropdown';
 import Spinner from 'react-bootstrap/Spinner';
 import { APP_NAME } from '../config';
 import { useAuth } from '../auth/useAuth';
+import { useChatRealtime } from '../chats/ChatRealtimeContext';
 import type { UserRole } from '../api/auth';
 import logo from '../assets/logo.svg';
 
@@ -47,6 +49,13 @@ const NAV_ITEMS: NavEntry[] = [
         roles: ['admin', 'supervisor', 'student'],
     },
     {
+        kind: 'link',
+        to: '/chats',
+        label: 'Чати',
+        icon: 'bi-chat-dots',
+        roles: ['admin', 'supervisor', 'student'],
+    },
+    {
         kind: 'group',
         id: 'nav-participants',
         label: 'Учасники',
@@ -79,6 +88,7 @@ function isPathActive(pathname: string, target: string): boolean {
 
 export default function Header() {
     const { user, loading, logout } = useAuth();
+    const { totalUnread } = useChatRealtime();
     const { pathname } = useLocation();
 
     const [expanded, setExpanded] = useState(false);
@@ -130,6 +140,8 @@ export default function Header() {
                     <Nav className="me-auto mb-2 mb-lg-0 gap-lg-1">
                         {visibleItems.map((entry) => {
                             if (entry.kind === 'link') {
+                                const showChatUnread =
+                                    entry.to === '/chats' && user && totalUnread > 0;
                                 return (
                                     <Nav.Link
                                         key={entry.to}
@@ -141,6 +153,16 @@ export default function Header() {
                                     >
                                         <i className={`bi ${entry.icon}`} aria-hidden="true" />
                                         <span>{entry.label}</span>
+                                        {showChatUnread && (
+                                            <Badge
+                                                pill
+                                                bg="danger"
+                                                className="ms-1"
+                                                aria-label={`Непрочитаних повідомлень: ${totalUnread}`}
+                                            >
+                                                {totalUnread > 99 ? '99+' : totalUnread}
+                                            </Badge>
+                                        )}
                                     </Nav.Link>
                                 );
                             }

@@ -11,6 +11,7 @@ import ProfilePage from './pages/ProfilePage';
 import PublicProfilePage from './pages/PublicProfilePage';
 import CampaignsPage from './pages/CampaignsPage';
 import CampaignWorkspacePage from './pages/CampaignWorkspacePage';
+import ChatsPage from './pages/ChatsPage';
 import OrgStructurePage from './pages/OrgStructurePage';
 import SpecialtiesPage from './pages/SpecialtiesPage';
 import EducationalProgramsPage from './pages/EducationalProgramsPage';
@@ -22,47 +23,58 @@ import AcceptInvitationPage from './pages/AcceptInvitationPage';
 import ForbiddenPage from './pages/ForbiddenPage';
 import NotFoundPage from './pages/NotFoundPage';
 import ProtectedRoute from './auth/ProtectedRoute';
+import { ChatRealtimeProvider } from './chats/ChatRealtimeProvider';
 
 export default function App() {
     return (
-        <Routes>
-            <Route element={<Layout />}>
-                <Route index element={<HomePage />} />
-                <Route path="login" element={<LoginPage />} />
-                <Route path="forgot-password" element={<ForgotPasswordPage />} />
-                <Route path="reset-password" element={<ResetPasswordPage />} />
-                <Route path="accept-invitation" element={<AcceptInvitationPage />} />
-                <Route path="confirm-email-change" element={<ConfirmEmailChangePage />} />
-                <Route path="revert-email-change" element={<RevertEmailChangePage />} />
-                <Route
-                    path="emergency-password-lock"
-                    element={<EmergencyPasswordLockPage />}
-                />
-                <Route path="forbidden" element={<ForbiddenPage />} />
-                {/* Для будь-якого залогіненого */}
+        <ChatRealtimeProvider>
+            <Routes>
+                {/* Повноекранний інтерфейс чатів без футера */}
                 <Route element={<ProtectedRoute />}>
-                    <Route path="profile" element={<ProfilePage />} />
-                    <Route path="users/:id" element={<PublicProfilePage />} />
-                    <Route path="supervisors/:id" element={<PublicProfilePage />} />
-                    <Route path="campaigns" element={<CampaignsPage />} />
-                    <Route path="campaigns/:id" element={<CampaignWorkspacePage />} />
+                    <Route element={<Layout showFooter={false} fullHeight />}>
+                        <Route path="chats" element={<ChatsPage />} />
+                        <Route path="chats/:roomId" element={<ChatsPage />} />
+                    </Route>
                 </Route>
 
-                {/* Адміністрування */}
-                <Route element={<ProtectedRoute roles={['admin']} />}>
-                    <Route path="admin/org-structure" element={<OrgStructurePage />} />
-                    <Route path="admin/specialties" element={<SpecialtiesPage />} />
+                <Route element={<Layout />}>
+                    <Route index element={<HomePage />} />
+                    <Route path="login" element={<LoginPage />} />
+                    <Route path="forgot-password" element={<ForgotPasswordPage />} />
+                    <Route path="reset-password" element={<ResetPasswordPage />} />
+                    <Route path="accept-invitation" element={<AcceptInvitationPage />} />
+                    <Route path="confirm-email-change" element={<ConfirmEmailChangePage />} />
+                    <Route path="revert-email-change" element={<RevertEmailChangePage />} />
                     <Route
-                        path="admin/educational-programs"
-                        element={<EducationalProgramsPage />}
+                        path="emergency-password-lock"
+                        element={<EmergencyPasswordLockPage />}
                     />
-                    <Route path="admin/groups" element={<GroupsPage />} />
-                    <Route path="admin/users" element={<UsersPage />} />
-                    <Route path="admin/invitations" element={<InvitationsPage />} />
-                    <Route path="admin/review-criteria" element={<ReviewCriteriaPage />} />
+                    <Route path="forbidden" element={<ForbiddenPage />} />
+                    {/* Для будь-якого залогіненого */}
+                    <Route element={<ProtectedRoute />}>
+                        <Route path="profile" element={<ProfilePage />} />
+                        <Route path="users/:id" element={<PublicProfilePage />} />
+                        <Route path="supervisors/:id" element={<PublicProfilePage />} />
+                        <Route path="campaigns" element={<CampaignsPage />} />
+                        <Route path="campaigns/:id" element={<CampaignWorkspacePage />} />
+                    </Route>
+
+                    {/* Адміністрування */}
+                    <Route element={<ProtectedRoute roles={['admin']} />}>
+                        <Route path="admin/org-structure" element={<OrgStructurePage />} />
+                        <Route path="admin/specialties" element={<SpecialtiesPage />} />
+                        <Route
+                            path="admin/educational-programs"
+                            element={<EducationalProgramsPage />}
+                        />
+                        <Route path="admin/groups" element={<GroupsPage />} />
+                        <Route path="admin/users" element={<UsersPage />} />
+                        <Route path="admin/invitations" element={<InvitationsPage />} />
+                        <Route path="admin/review-criteria" element={<ReviewCriteriaPage />} />
+                    </Route>
+                    <Route path="*" element={<NotFoundPage />} />
                 </Route>
-                <Route path="*" element={<NotFoundPage />} />
-            </Route>
-        </Routes>
+            </Routes>
+        </ChatRealtimeProvider>
     );
 }

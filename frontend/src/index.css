@@ -711,3 +711,159 @@ html {
         padding-right: 1rem;
     }
 }
+
+/* Інтерфейс чатів (без футера, на всю висоту вікна) */
+.chat-viewport {
+    height: 100dvh;
+    overflow: hidden;
+}
+
+.chat-shell {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.chat-shell-body {
+    min-height: 0;
+}
+
+.chat-sidebar {
+    width: 350px;
+    min-width: 300px;
+    max-width: 380px;
+    flex-shrink: 0;
+    height: 100%;
+    min-height: 0;
+}
+
+@media (max-width: 991.98px) {
+    .chat-sidebar {
+        width: 100%;
+        min-width: 0;
+        max-width: none;
+        border-right: 0 !important;
+    }
+}
+
+.chat-pane {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.chat-room-avatar {
+    width: 40px;
+    height: 40px;
+    font-size: 1.1rem;
+}
+
+.chat-room-item {
+    position: relative;
+    background-color: transparent;
+    transition: background-color 0.12s ease;
+    cursor: pointer;
+}
+
+.chat-room-item:hover {
+    background-color: var(--bs-tertiary-bg);
+}
+
+.chat-room-item.is-active {
+    background-color: var(--bs-primary-bg-subtle);
+}
+
+.chat-room-item.is-active::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background-color: var(--bs-primary);
+}
+
+.chat-conn-dot,
+.chat-online-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--bs-secondary-color);
+    opacity: 0.45;
+    flex-shrink: 0;
+}
+
+.chat-conn-dot.is-online,
+.chat-online-dot.is-online {
+    background-color: var(--bs-success);
+    opacity: 1;
+}
+
+.chat-messages {
+    min-height: 0;
+    overscroll-behavior: contain;
+}
+
+.chat-bubble {
+    max-width: min(78%, 620px);
+    padding: 0.55rem 0.85rem;
+    border-radius: 1rem;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+@media (max-width: 575.98px) {
+    .chat-bubble {
+        max-width: 88%;
+    }
+}
+
+.chat-bubble-own {
+    background-color: var(--bs-primary);
+    color: #fff;
+    border-bottom-right-radius: 0.25rem;
+}
+
+.chat-bubble-peer {
+    background-color: #fff;
+    color: var(--bs-body-color);
+    border: 1px solid var(--bs-border-color);
+    border-bottom-left-radius: 0.25rem;
+}
+
+.chat-bubble-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 0.94rem;
+    line-height: 1.42;
+}
+
+.chat-bubble-meta {
+    font-size: 0.7rem;
+    line-height: 1;
+}
+
+.chat-composer-input {
+    resize: none;
+    max-height: 140px;
+    overflow-y: auto;
+}
+
+.chat-scroll-bottom-btn {
+    position: absolute;
+    right: 1.25rem;
+    bottom: 5.25rem;
+    z-index: 5;
+}
+
+.chat-toast-body {
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+
+.chat-toast-body:hover {
+    background-color: var(--bs-tertiary-bg);
+}

@@ -24,6 +24,7 @@ import {
 } from '../api/profile';
 import ChangePasswordModal from '../components/ChangePasswordModal';
 import ChangeEmailModal from '../components/ChangeEmailModal';
+import NotificationSettingsPanel from '../components/chats/NotificationSettingsPanel';
 
 const ROLE_LABELS: Record<UserRole, string> = {
     student: 'Студент',
@@ -513,6 +514,18 @@ export default function ProfilePage() {
                             <InfoRow label="Посада" value={profile.admin.position} />
                         </Section>
                     )}
+
+                    <Section
+                        title="Сповіщення чату"
+                        action={
+                            <Link to="/chats" className="btn btn-sm btn-outline-primary">
+                                <i className="bi bi-chat-dots me-1" />
+                                Перейти до чатів
+                            </Link>
+                        }
+                    >
+                        <NotificationSettingsPanel />
+                    </Section>
 
                     <Section title="Зміна даних">
                         <div className="d-grid gap-2">

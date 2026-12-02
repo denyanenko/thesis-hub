@@ -5,8 +5,10 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { ChatsService } from '../chats/chats.service.js';
 import { DRIZZLE, type DrizzleDB } from '../database/database.module.js';
 import {
   campaignGroups,
@@ -78,6 +80,7 @@ export class CampaignsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly scopeService: OrgScopeService,
+    @Optional() private readonly chatsService?: ChatsService,
   ) {}
 
   async getCatalog(actorUserId: number): Promise<CampaignCatalogResponse> {
@@ -728,6 +731,8 @@ export class CampaignsService {
     } catch (err) {
       mapCampaignPgError(err);
     }
+
+    await this.chatsService?.onCampaignStatusChanged(campaign.id);
 
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
   }
@@ -1489,6 +1494,13 @@ export class CampaignsService {
       mapCampaignPgError(err);
     }
 
+    await this.chatsService?.onThesisAssigned(
+      campaign.id,
+      supervisor.userId,
+      participant.userId,
+      actorUserId,
+    );
+
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
   }
 
@@ -1601,6 +1613,18 @@ export class CampaignsService {
       } catch (err) {
         mapCampaignPgError(err);
       }
+
+      if (patch.supervisorUserId !== undefined || patch.status !== undefined) {
+        await this.chatsService?.onThesisUpdated({
+          campaignId: campaign.id,
+          studentUserId: existing.studentUserId,
+          prevSupervisorUserId: existing.supervisorUserId,
+          nextSupervisorUserId:
+            patch.supervisorUserId ?? existing.supervisorUserId,
+          nextStatus: patch.status ?? existing.status,
+          actorUserId,
+        });
+      }
     }
 
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
@@ -1643,6 +1667,12 @@ export class CampaignsService {
     } catch (err) {
       mapCampaignPgError(err, 'delete');
     }
+
+    await this.chatsService?.onThesisRemoved(
+      campaign.id,
+      existing.supervisorUserId,
+      existing.studentUserId,
+    );
 
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
   }

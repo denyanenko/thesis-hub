@@ -6,8 +6,10 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { and, asc, eq, inArray } from 'drizzle-orm';
+import { ChatsService } from '../chats/chats.service.js';
 import { DRIZZLE, type DrizzleDB } from '../database/database.module.js';
 import {
   students,
@@ -36,6 +38,7 @@ export class CampaignRequestsService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly campaignsService: CampaignsService,
+    @Optional() private readonly chatsService?: ChatsService,
   ) {}
 
   async createRequest(
@@ -220,6 +223,7 @@ export class CampaignRequestsService {
     );
 
     const nowIso = new Date().toISOString();
+    let withdrawnSupervisorUserId: number | null = null;
 
     try {
       await this.db.transaction(async (tx) => {
@@ -267,6 +271,8 @@ export class CampaignRequestsService {
           );
         }
 
+        withdrawnSupervisorUserId = existing.supervisorUserId;
+
         if (existing.status === 'pending') {
           await promoteNextQueuedRequestForStudent(
             tx,
@@ -281,6 +287,14 @@ export class CampaignRequestsService {
     } catch (err) {
       if (err instanceof HttpException) throw err;
       mapCampaignPgError(err);
+    }
+
+    if (withdrawnSupervisorUserId !== null && this.chatsService) {
+      await this.chatsService.onSupervisionRequestStatusChanged(
+        campaignId,
+        withdrawnSupervisorUserId,
+        studentUserId,
+      );
     }
 
     return this.campaignsService.getWorkspace(
@@ -446,6 +460,14 @@ export class CampaignRequestsService {
         mapCampaignPgError(err);
       }
 
+      if (this.chatsService) {
+        await this.chatsService.onSupervisionRequestStatusChanged(
+          campaignId,
+          supervisorUserId,
+          existing.studentUserId,
+        );
+      }
+
       return this.campaignsService.getWorkspace(
         campaignId,
         supervisorUserId,
@@ -561,6 +583,17 @@ export class CampaignRequestsService {
     } catch (err) {
       if (err instanceof HttpException) throw err;
       mapCampaignPgError(err);
+    }
+
+    // Автоматично створюємо (або активуємо) 1-на-1 чат керівника зі студентом
+    // та додаємо студента в груповий чат керівника по кампанії (якщо він уже створений)
+    if (this.chatsService) {
+      await this.chatsService.onThesisAssigned(
+        campaignId,
+        supervisorUserId,
+        existing.studentUserId,
+        supervisorUserId,
+      );
     }
 
     return this.campaignsService.getWorkspace(

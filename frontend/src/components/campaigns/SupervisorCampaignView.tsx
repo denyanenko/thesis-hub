@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
@@ -20,6 +21,12 @@ import {
     type CampaignSupervisionRequestItem,
     type CampaignWorkspaceResponse,
 } from '../../api/campaigns';
+import {
+    CHATS_LIST_KEY,
+    openSupervisionRequestChat,
+    openSupervisorGroupChat,
+    openThesisChat,
+} from '../../api/chats';
 import { ApiError } from '../../api/client';
 import { useIsDesktop } from '../../hooks/useMediaQuery';
 import {
@@ -156,7 +163,7 @@ function DecideRequestModal({
                             maxLength={1000}
                             placeholder={
                                 isAccept
-                                    ? 'Напр.: Вітаю! Напишіть на пошту для узгодження першої консультації…'
+                                    ? 'Напр.: Вітаю! Напишіть у чаті для узгодження першої консультації…'
                                     : 'Напр.: Тематика поза моїм профілем або набір за цим напрямом завершено…'
                             }
                             disabled={submitting}
@@ -378,10 +385,14 @@ export default function SupervisorCampaignView({
     onWorkspaceUpdated,
 }: SupervisorCampaignViewProps) {
     const isDesktop = useIsDesktop();
+    const navigate = useNavigate();
+    const queryClient = useQueryClient();
     const { campaign, mySupervisor, mySupervisedTheses, incomingRequests, uiMode } = workspace;
 
     const [showQuotaModal, setShowQuotaModal] = useState(false);
     const [notice, setNotice] = useState<string | null>(null);
+    const [chatError, setChatError] = useState<string | null>(null);
+    const [openingChatKey, setOpeningChatKey] = useState<string | null>(null);
     const [requestFilter, setRequestFilter] = useState<'pending' | 'all'>('pending');
     const [decidingTarget, setDecidingTarget] = useState<{
         request: CampaignSupervisionRequestItem;
@@ -393,12 +404,35 @@ export default function SupervisorCampaignView({
         [incomingRequests],
     );
 
+    const activeThesesCount = useMemo(
+        () => mySupervisedTheses.filter((t) => t.status !== 'withdrawn').length,
+        [mySupervisedTheses],
+    );
+
     const visibleIncomingRequests = useMemo(() => {
         if (requestFilter === 'pending') {
             return incomingRequests.filter((r) => r.status === 'pending');
         }
         return incomingRequests;
     }, [incomingRequests, requestFilter]);
+
+    const handleOpenChat = async (key: string, loader: () => Promise<{ id: number }>) => {
+        setChatError(null);
+        setOpeningChatKey(key);
+        try {
+            const room = await loader();
+            void queryClient.invalidateQueries({ queryKey: CHATS_LIST_KEY });
+            void navigate(`/chats/${room.id}`);
+        } catch (err) {
+            setChatError(
+                err instanceof ApiError
+                    ? err.message
+                    : 'Не вдалося відкрити чат. Спробуйте ще раз.',
+            );
+        } finally {
+            setOpeningChatKey(null);
+        }
+    };
 
     const canAcceptRequests =
         campaign.status === 'supervisor_selection' &&
@@ -430,6 +464,17 @@ export default function SupervisorCampaignView({
                 >
                     <i className="bi bi-check-circle-fill me-2" />
                     {notice}
+                </Alert>
+            )}
+
+            {chatError && (
+                <Alert
+                    variant="danger"
+                    dismissible
+                    onClose={() => setChatError(null)}
+                    className="mb-0"
+                >
+                    {chatError}
                 </Alert>
             )}
 
@@ -626,6 +671,7 @@ export default function SupervisorCampaignView({
                                     const canDecide =
                                         req.status === 'pending' &&
                                         campaign.status === 'supervisor_selection';
+                                    const reqChatKey = `req-${req.id}`;
 
                                     return (
                                         <div
@@ -657,6 +703,31 @@ export default function SupervisorCampaignView({
                                                     </Badge>
                                                     {canDecide && (
                                                         <>
+                                                            <Button
+                                                                size="sm"
+                                                                variant="outline-primary"
+                                                                disabled={openingChatKey !== null}
+                                                                title="Уточнити деталі заявки зі студентом у чаті"
+                                                                onClick={() =>
+                                                                    void handleOpenChat(
+                                                                        reqChatKey,
+                                                                        () =>
+                                                                            openSupervisionRequestChat(
+                                                                                req.id,
+                                                                            ),
+                                                                    )
+                                                                }
+                                                            >
+                                                                {openingChatKey === reqChatKey ? (
+                                                                    <Spinner
+                                                                        size="sm"
+                                                                        className="me-1"
+                                                                    />
+                                                                ) : (
+                                                                    <i className="bi bi-chat-dots me-1" />
+                                                                )}
+                                                                Уточнити в чаті
+                                                            </Button>
                                                             <Button
                                                                 size="sm"
                                                                 variant="success"
@@ -757,10 +828,29 @@ export default function SupervisorCampaignView({
             )}
 
             <Card className="border-0 shadow-sm">
-                <Card.Header className="bg-white py-3 d-flex align-items-center justify-content-between">
+                <Card.Header className="bg-white py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
                     <h5 className="mb-0 fw-bold fs-6">
                         Мої закріплені студенти ({mySupervisedTheses.length})
                     </h5>
+                    {activeThesesCount > 0 && (
+                        <Button
+                            size="sm"
+                            variant="outline-primary"
+                            disabled={openingChatKey !== null}
+                            onClick={() =>
+                                void handleOpenChat('group', () =>
+                                    openSupervisorGroupChat(campaign.id),
+                                )
+                            }
+                        >
+                            {openingChatKey === 'group' ? (
+                                <Spinner size="sm" className="me-1" />
+                            ) : (
+                                <i className="bi bi-people-fill me-1" />
+                            )}
+                            Груповий чат з підопічними
+                        </Button>
+                    )}
                 </Card.Header>
                 <Card.Body className={mySupervisedTheses.length > 0 && isDesktop ? 'p-0' : ''}>
                     {mySupervisedTheses.length === 0 ? (
@@ -776,11 +866,13 @@ export default function SupervisorCampaignView({
                                     <th>Тема роботи</th>
                                     <th>Статус</th>
                                     <th>Закріплено</th>
+                                    <th className="text-end">Чат</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {mySupervisedTheses.map((item) => {
                                     const meta = THESIS_STATUS_META[item.status];
+                                    const thesisChatKey = `thesis-${item.id}`;
                                     return (
                                         <tr key={item.id}>
                                             <td>
@@ -812,6 +904,28 @@ export default function SupervisorCampaignView({
                                             <td className="text-muted small">
                                                 {formatDateTimeShort(item.assignedAt)}
                                             </td>
+                                            <td className="text-end">
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline-primary"
+                                                    disabled={openingChatKey !== null}
+                                                    title="Відкрити особистий чат зі студентом"
+                                                    onClick={() =>
+                                                        void handleOpenChat(thesisChatKey, () =>
+                                                            openThesisChat(item.id),
+                                                        )
+                                                    }
+                                                >
+                                                    {openingChatKey === thesisChatKey ? (
+                                                        <Spinner size="sm" />
+                                                    ) : (
+                                                        <>
+                                                            <i className="bi bi-chat-dots me-1" />
+                                                            Чат
+                                                        </>
+                                                    )}
+                                                </Button>
+                                            </td>
                                         </tr>
                                     );
                                 })}
@@ -821,6 +935,7 @@ export default function SupervisorCampaignView({
                         <div className="d-flex flex-column gap-3">
                             {mySupervisedTheses.map((item) => {
                                 const meta = THESIS_STATUS_META[item.status];
+                                const thesisChatKey = `thesis-${item.id}`;
                                 return (
                                     <div key={item.id} className="border rounded-3 p-3">
                                         <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
@@ -844,6 +959,25 @@ export default function SupervisorCampaignView({
                                                     Тему ще не задано
                                                 </span>
                                             )}
+                                        </div>
+                                        <div className="mt-2 pt-2 border-top d-flex justify-content-end">
+                                            <Button
+                                                size="sm"
+                                                variant="outline-primary"
+                                                disabled={openingChatKey !== null}
+                                                onClick={() =>
+                                                    void handleOpenChat(thesisChatKey, () =>
+                                                        openThesisChat(item.id),
+                                                    )
+                                                }
+                                            >
+                                                {openingChatKey === thesisChatKey ? (
+                                                    <Spinner size="sm" className="me-1" />
+                                                ) : (
+                                                    <i className="bi bi-chat-dots me-1" />
+                                                )}
+                                                Чат зі студентом
+                                            </Button>
                                         </div>
                                     </div>
                                 );

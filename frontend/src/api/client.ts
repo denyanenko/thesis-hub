@@ -37,6 +37,24 @@ export function setSessionExpiredHandler(handler: (() => void) | null) {
     onSessionExpired = handler;
 }
 
+/**
+ * Спільне оновлення access-токена з дедуплікацією паралельних запитів
+ * (використовується і в Axios-інтерцепторі, і при перепідключенні WebSocket).
+ */
+export async function refreshAccessToken(): Promise<boolean> {
+    refreshPromise ??= http.post('/auth/refresh').finally(() => {
+        refreshPromise = null;
+    });
+
+    try {
+        await refreshPromise;
+        return true;
+    } catch {
+        onSessionExpired?.();
+        return false;
+    }
+}
+
 function toApiError(error: AxiosError<{ message?: string | string[] }>): ApiError {
     if (!error.response) return new ApiError(0, 'Не вдалося зʼєднатися із сервером');
     const message = error.response.data?.message;
@@ -65,17 +83,7 @@ http.interceptors.response.use(
 
         if (canRefresh) {
             original._retry = true;
-            refreshPromise ??= http.post('/auth/refresh').finally(() => {
-                refreshPromise = null;
-            });
-
-            let refreshed = false;
-            try {
-                await refreshPromise;
-                refreshed = true;
-            } catch {
-                onSessionExpired?.();
-            }
+            const refreshed = await refreshAccessToken();
             if (refreshed) return http(original); // повторюємо запит із новими cookie
         }
 

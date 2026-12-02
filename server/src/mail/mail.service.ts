@@ -9,12 +9,16 @@ import type { Transporter } from 'nodemailer';
 import { AppConfigService } from '../config/app-config.service.js';
 import { MAIL_TRANSPORTER } from './mail.constants.js';
 import {
+  chatNewMessageTemplate,
+  chatUnreadDigestTemplate,
   confirmEmailChangeTemplate,
   emailChangedTemplate,
   emailChangeRevertedTemplate,
   passwordChangedTemplate,
   resetPasswordTemplate,
   userInvitationTemplate,
+  type ChatNewMessageTemplateParams,
+  type ChatUnreadDigestTemplateParams,
   type UserInvitationTemplateParams,
 } from './mail.templates.js';
 
@@ -108,5 +112,21 @@ export class MailService implements OnModuleInit {
     params: UserInvitationTemplateParams,
   ): Promise<void> {
     await this.send({ to, ...userInvitationTemplate(params) });
+  }
+
+  /** Перше email-сповіщення про нове непрочитане повідомлення у чаті. */
+  async sendChatNewMessageEmail(
+    to: string,
+    params: ChatNewMessageTemplateParams,
+  ): Promise<void> {
+    await this.send({ to, ...chatNewMessageTemplate(params) });
+  }
+
+  /** Зведений email-дайджест про непрочитані повідомлення в чатах. */
+  async sendChatUnreadDigestEmail(
+    to: string,
+    params: ChatUnreadDigestTemplateParams,
+  ): Promise<void> {
+    await this.send({ to, ...chatUnreadDigestTemplate(params) });
   }
 }

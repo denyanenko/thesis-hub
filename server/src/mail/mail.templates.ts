@@ -202,3 +202,116 @@ export function userInvitationTemplate(
     `,
   };
 }
+
+export interface ChatNewMessageTemplateParams {
+  recipientName: string;
+  senderName: string;
+  roomTitle: string;
+  messagePreview: string;
+  unreadCountInRoom: number;
+  chatLink: string;
+  settingsLink: string;
+}
+
+export function chatNewMessageTemplate(
+  params: ChatNewMessageTemplateParams,
+): MailTemplate {
+  const safeRecipient = escapeHtml(params.recipientName);
+  const safeSender = escapeHtml(params.senderName);
+  const safeRoomTitle = escapeHtml(params.roomTitle);
+  const safePreview = escapeHtml(params.messagePreview);
+  const extraCountNote =
+    params.unreadCountInRoom > 1
+      ? ` (усього непрочитаних у цьому чаті: ${params.unreadCountInRoom})`
+      : '';
+
+  return {
+    subject: `Нове повідомлення у чаті «${params.roomTitle}» — ${APP_NAME}`,
+    text: [
+      `Вітаємо, ${params.recipientName}!`,
+      '',
+      `${params.senderName} надіслав(-ла) повідомлення у чаті «${params.roomTitle}»${extraCountNote}:`,
+      `«${params.messagePreview}»`,
+      '',
+      `Відкрити чат: ${params.chatLink}`,
+      '',
+      'Наступні повідомлення у цьому чаті не надсилатимуться окремими листами, поки ви не переглянете поточні.',
+      `Налаштування сповіщень: ${params.settingsLink}`,
+    ].join('\n'),
+    html: `
+      <p>Вітаємо, <strong>${safeRecipient}</strong>!</p>
+      <p><strong>${safeSender}</strong> надіслав(-ла) нове повідомлення у чаті <strong>«${safeRoomTitle}»</strong>${extraCountNote}:</p>
+      <blockquote style="margin:12px 0;padding:10px 14px;border-left:3px solid #0d6efd;background:#f8f9fa;color:#212529;">
+        ${safePreview}
+      </blockquote>
+      <p><a href="${params.chatLink}" style="display:inline-block;padding:8px 16px;background:#0d6efd;color:#ffffff;text-decoration:none;border-radius:6px;">Відкрити чат</a></p>
+      <p style="color:#6c757d;font-size:0.85em;margin-top:16px;">
+        Щоб не перевантажувати вашу поштову скриньку, наступні повідомлення у цьому чаті не надсилатимуться окремими листами, поки ви не переглянете поточні.
+        Ви можете змінити режим сповіщень у <a href="${params.settingsLink}">налаштуваннях профілю</a>.
+      </p>
+    `,
+  };
+}
+
+export interface ChatUnreadDigestRoomItem {
+  roomTitle: string;
+  unreadCount: number;
+  lastSenderName: string;
+  lastMessagePreview: string;
+  chatLink: string;
+}
+
+export interface ChatUnreadDigestTemplateParams {
+  recipientName: string;
+  totalUnread: number;
+  rooms: ChatUnreadDigestRoomItem[];
+  chatsLink: string;
+  settingsLink: string;
+}
+
+export function chatUnreadDigestTemplate(
+  params: ChatUnreadDigestTemplateParams,
+): MailTemplate {
+  const safeRecipient = escapeHtml(params.recipientName);
+
+  const textLines = params.rooms.map(
+    (room) =>
+      `• ${room.roomTitle} (${room.unreadCount} непрочит.) — ${room.lastSenderName}: «${room.lastMessagePreview}» (${room.chatLink})`,
+  );
+
+  const htmlItems = params.rooms
+    .map(
+      (room) => `
+      <li style="margin-bottom:10px;">
+        <a href="${room.chatLink}" style="font-weight:600;color:#0d6efd;text-decoration:none;">${escapeHtml(room.roomTitle)}</a>
+        <span style="color:#dc3545;font-weight:600;"> (${room.unreadCount})</span><br/>
+        <span style="color:#495057;font-size:0.92em;">${escapeHtml(room.lastSenderName)}: «${escapeHtml(room.lastMessagePreview)}»</span>
+      </li>`,
+    )
+    .join('');
+
+  return {
+    subject: `Нагадування: у вас ${params.totalUnread} непрочитаних повідомлень — ${APP_NAME}`,
+    text: [
+      `Вітаємо, ${params.recipientName}!`,
+      '',
+      `У системі ${APP_NAME} вас очікують непрочитані повідомлення (усього: ${params.totalUnread}):`,
+      '',
+      ...textLines,
+      '',
+      `Перейти до всіх чатів: ${params.chatsLink}`,
+      `Налаштування сповіщень: ${params.settingsLink}`,
+    ].join('\n'),
+    html: `
+      <p>Вітаємо, <strong>${safeRecipient}</strong>!</p>
+      <p>У системі <strong>${APP_NAME}</strong> вас очікують непрочитані повідомлення (усього: <strong>${params.totalUnread}</strong>):</p>
+      <ul style="padding-left:18px;margin:12px 0;">
+        ${htmlItems}
+      </ul>
+      <p><a href="${params.chatsLink}" style="display:inline-block;padding:8px 16px;background:#0d6efd;color:#ffffff;text-decoration:none;border-radius:6px;">Перейти до чатів</a></p>
+      <p style="color:#6c757d;font-size:0.85em;margin-top:16px;">
+        Частоту нагадувань та «тихі години» можна змінити у <a href="${params.settingsLink}">налаштуваннях сповіщень</a>.
+      </p>
+    `,
+  };
+}

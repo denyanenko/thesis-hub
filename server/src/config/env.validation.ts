@@ -68,6 +68,19 @@ export class EnvironmentVariablesValidator {
   @IsString()
   MAIL_FROM: string;
 
+  // Web Push (VAPID) — опціональні ключі для браузерних push-сповіщень
+  @IsOptional()
+  @IsString()
+  VAPID_PUBLIC_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  VAPID_PRIVATE_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  VAPID_SUBJECT?: string;
+
   // Опціональні змінні для сідінгу
   @IsOptional()
   @IsString()

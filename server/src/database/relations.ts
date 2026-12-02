@@ -22,6 +22,11 @@ import {
   supervisorReviews,
   supervisorReviewScores,
   campaignSelectionSessions,
+  chatRooms,
+  chatParticipants,
+  chatMessages,
+  userNotificationPreferences,
+  pushSubscriptions,
 } from './schema.js';
 
 export const orgUnitsRelations = relations(orgUnits, ({ one, many }) => ({
@@ -106,13 +111,16 @@ export const studentsRelations = relations(students, ({ one, many }) => ({
   theses: many(theses),
   supervisionRequests: many(supervisionRequests),
   selectionSessions: many(campaignSelectionSessions),
+  chatRooms: many(chatRooms),
 }));
 
 export const usersRelations = relations(users, ({ one, many }) => ({
   student: one(students),
   supervisor: one(supervisors),
   admin: one(admins),
+  notificationPreferences: one(userNotificationPreferences),
   refreshTokens: many(refreshTokens),
+  pushSubscriptions: many(pushSubscriptions),
   invitations: many(userInvitations, {
     relationName: 'userInvitations_userId_users_id',
   }),
@@ -120,6 +128,8 @@ export const usersRelations = relations(users, ({ one, many }) => ({
     relationName: 'userInvitations_invitedByUserId_users_id',
   }),
   createdCampaigns: many(thesisCampaigns),
+  chatParticipations: many(chatParticipants),
+  chatMessages: many(chatMessages),
 }));
 
 export const supervisorsRelations = relations(supervisors, ({ one, many }) => ({
@@ -135,6 +145,7 @@ export const supervisorsRelations = relations(supervisors, ({ one, many }) => ({
   theses: many(theses),
   supervisionRequests: many(supervisionRequests),
   reviews: many(supervisorReviews),
+  chatRooms: many(chatRooms),
 }));
 
 export const adminsRelations = relations(admins, ({ one }) => ({
@@ -209,6 +220,7 @@ export const thesisCampaignsRelations = relations(
     theses: many(theses),
     supervisionRequests: many(supervisionRequests),
     selectionSessions: many(campaignSelectionSessions),
+    chatRooms: many(chatRooms),
   }),
 );
 
@@ -347,6 +359,73 @@ export const campaignSelectionSessionsRelations = relations(
     student: one(students, {
       fields: [campaignSelectionSessions.studentUserId],
       references: [students.userId],
+    }),
+  }),
+);
+
+export const chatRoomsRelations = relations(chatRooms, ({ one, many }) => ({
+  campaign: one(thesisCampaigns, {
+    fields: [chatRooms.campaignId],
+    references: [thesisCampaigns.id],
+  }),
+  supervisor: one(supervisors, {
+    fields: [chatRooms.supervisorUserId],
+    references: [supervisors.userId],
+  }),
+  student: one(students, {
+    fields: [chatRooms.studentUserId],
+    references: [students.userId],
+  }),
+  createdBy: one(users, {
+    fields: [chatRooms.createdByUserId],
+    references: [users.id],
+    relationName: 'chatRooms_createdByUserId_users_id',
+  }),
+  participants: many(chatParticipants),
+  messages: many(chatMessages),
+}));
+
+export const chatParticipantsRelations = relations(
+  chatParticipants,
+  ({ one }) => ({
+    room: one(chatRooms, {
+      fields: [chatParticipants.roomId],
+      references: [chatRooms.id],
+    }),
+    user: one(users, {
+      fields: [chatParticipants.userId],
+      references: [users.id],
+    }),
+  }),
+);
+
+export const chatMessagesRelations = relations(chatMessages, ({ one }) => ({
+  room: one(chatRooms, {
+    fields: [chatMessages.roomId],
+    references: [chatRooms.id],
+  }),
+  sender: one(users, {
+    fields: [chatMessages.senderUserId],
+    references: [users.id],
+  }),
+}));
+
+export const userNotificationPreferencesRelations = relations(
+  userNotificationPreferences,
+  ({ one }) => ({
+    user: one(users, {
+      fields: [userNotificationPreferences.userId],
+      references: [users.id],
+    }),
+  }),
+);
+
+export const pushSubscriptionsRelations = relations(
+  pushSubscriptions,
+  ({ one }) => ({
+    user: one(users, {
+      fields: [pushSubscriptions.userId],
+      references: [users.id],
     }),
   }),
 );

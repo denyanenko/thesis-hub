@@ -23,6 +23,9 @@ import {
   campaignSelectionSessions,
   campaignStudentOverrides,
   campaignSupervisors,
+  chatMessages,
+  chatParticipants,
+  chatRooms,
   educationalPrograms,
   groups,
   orgUnits,
@@ -1277,7 +1280,7 @@ export class UsersService {
   /**
    * Повертає мапу причин блокування фізичного видалення користувачів через наявність
    * пов’язаних предметних записів (кваліфікаційні роботи, заявки до керівників,
-   * відгуки студентів, сесії вибору керівника тощо).
+   * відгуки студентів, сесії вибору керівника, робочі чати тощо).
    *
    * При додаванні нових предметних таблиць із зовнішніми ключами на `users` / `students` /
    * `supervisors` / `admins` (із `ON DELETE RESTRICT`) обов’язково доповнити цей метод,
@@ -1298,6 +1301,9 @@ export class UsersService {
       selectionSessionRows,
       overrideRows,
       supervisorSettingRows,
+      chatParticipantRows,
+      chatMessageRows,
+      chatRoomRows,
     ] = await Promise.all([
       this.db
         .select({
@@ -1339,6 +1345,32 @@ export class UsersService {
         .select({ supervisorUserId: campaignSupervisors.supervisorUserId })
         .from(campaignSupervisors)
         .where(inArray(campaignSupervisors.supervisorUserId, userIds)),
+      this.db
+        .select({ userId: chatParticipants.userId })
+        .from(chatParticipants)
+        .where(inArray(chatParticipants.userId, userIds)),
+      this.db
+        .select({ senderUserId: chatMessages.senderUserId })
+        .from(chatMessages)
+        .where(inArray(chatMessages.senderUserId, userIds)),
+      this.db
+        .select({
+          createdByUserId: chatRooms.createdByUserId,
+          supervisorUserId: chatRooms.supervisorUserId,
+          studentUserId: chatRooms.studentUserId,
+          directUserLowId: chatRooms.directUserLowId,
+          directUserHighId: chatRooms.directUserHighId,
+        })
+        .from(chatRooms)
+        .where(
+          or(
+            inArray(chatRooms.createdByUserId, userIds),
+            inArray(chatRooms.supervisorUserId, userIds),
+            inArray(chatRooms.studentUserId, userIds),
+            inArray(chatRooms.directUserLowId, userIds),
+            inArray(chatRooms.directUserHighId, userIds),
+          ),
+        ),
     ]);
 
     const userIdSet = new Set(userIds);
@@ -1409,6 +1441,36 @@ export class UsersService {
           row.supervisorUserId,
           'Неможливо видалити наукового керівника, оскільки для нього задані налаштування участі або квоти в кампаніях. Спочатку скиньте їх у кампанії або залиште акаунт деактивованим.',
         );
+      }
+    }
+
+    const chatBlockedMessage =
+      'Неможливо видалити користувача, оскільки для нього збережено історію робочих чатів або повідомлень. Залиште обліковий запис деактивованим.';
+
+    for (const row of chatParticipantRows) {
+      if (!reasons.has(row.userId)) {
+        reasons.set(row.userId, chatBlockedMessage);
+      }
+    }
+
+    for (const row of chatMessageRows) {
+      if (!reasons.has(row.senderUserId)) {
+        reasons.set(row.senderUserId, chatBlockedMessage);
+      }
+    }
+
+    for (const row of chatRoomRows) {
+      const relatedIds = [
+        row.createdByUserId,
+        row.supervisorUserId,
+        row.studentUserId,
+        row.directUserLowId,
+        row.directUserHighId,
+      ];
+      for (const id of relatedIds) {
+        if (id !== null && userIdSet.has(id) && !reasons.has(id)) {
+          reasons.set(id, chatBlockedMessage);
+        }
       }
     }
 

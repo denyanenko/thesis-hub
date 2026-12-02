@@ -15,6 +15,7 @@ thesis-hub/
 │   ├── src/
 │   │   ├── auth/                   # JWT у HttpOnly cookies, refresh rotation, RBAC (@Auth, @Roles)
 │   │   ├── campaigns/              # Кампанії кваліфікаційних робіт (життєвий цикл, групи, квоти, заявки на керівництво, призначення робіт, аналітика, TOPSIS, анонімні відгуки)
+│   │   ├── chats/                  # Реалтайм-чати (Socket.IO, заявки, КР, групові чати керівника, адмін-чати), гнучкі сповіщення (In-App, Web Push / VAPID, антиспам Email + дайджест)
 │   │   ├── config/                 # Валідація .env (AppConfigService, API_PREFIX = 'api')
 │   │   ├── database/               # Drizzle schema.ts, relations.ts, migrate.ts, check-schema.ts, сіди
 │   │   ├── educational-programs/   # Освітні програми (CRUD, scope кафедр, заміна/перейменування)
@@ -28,13 +29,16 @@ thesis-hub/
 │   │   └── users/                  # Керування існуючими користувачами (студенти, керівники, адміни; фільтри, редагування, активація/деактивація, безпечне видалення)
 │   └── seed-output/                # Згенеровані dev-облікові дані (.gitignore — ніколи не комітити)
 ├── frontend/                       # Frontend: React 19 + Vite + React-Bootstrap + React Query
+│   ├── public/
+│   │   └── sw.js                   # Service Worker для Web Push сповіщень чатів
 │   └── src/
 │       ├── api/                    # Axios client з auto-refresh (client.ts) та API-модулі
 │       ├── auth/                   # ProtectedRoute, useAuth, useProfile
+│       ├── chats/                  # ChatRealtimeContext + ChatRealtimeProvider (Socket.IO, unread-лічильник, toast-сповіщення)
 │       ├── components/             # Спільні та доменні компоненти
 │       ├── hooks/                  # Спільні хуки (useDebouncedSearch, useProgressiveList, useMediaQuery/useIsDesktop)
 │       ├── pages/                  # Сторінки маршрутів
-│       └── utils/                  # Чисті клієнтські утиліти (зокрема двофазний TOPSIS у topsis.ts)
+│       └── utils/                  # Чисті клієнтські утиліти (двофазний TOPSIS у topsis.ts, Web Push / звук у webPush.ts)
 └── docker-compose.yml              # PostgreSQL
 ```
 

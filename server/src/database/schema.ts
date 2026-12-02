@@ -67,6 +67,16 @@ export const supervisionRequestStatus = pgEnum('supervision_request_status', [
     'expired',
 ]);
 export const criterionDirection = pgEnum('criterion_direction', ['max', 'min']);
+export const chatRoomType = pgEnum('chat_room_type', [
+    'supervision_direct',
+    'supervisor_group',
+    'admin_direct',
+]);
+export const chatEmailMode = pgEnum('chat_email_mode', [
+    'off',
+    'instant_and_digest',
+    'digest_only',
+]);
 
 export const orgUnits = pgTable(
     'org_units',
@@ -1097,5 +1107,270 @@ export const campaignSelectionSessions = pgTable(
             name: 'campaign_selection_sessions_pkey',
         }),
         index('idx_campaign_selection_sessions_student').on(table.studentUserId),
+    ],
+);
+
+export const chatRooms = pgTable(
+    'chat_rooms',
+    {
+        id: bigint({ mode: 'number' })
+            .primaryKey()
+            .generatedAlwaysAsIdentity({ name: 'chat_rooms_id_seq' }),
+        roomType: chatRoomType('room_type').notNull(),
+        title: text(),
+        campaignId: bigint('campaign_id', { mode: 'number' }),
+        supervisorUserId: bigint('supervisor_user_id', { mode: 'number' }),
+        studentUserId: bigint('student_user_id', { mode: 'number' }),
+        directUserLowId: bigint('direct_user_low_id', { mode: 'number' }),
+        directUserHighId: bigint('direct_user_high_id', { mode: 'number' }),
+        createdByUserId: bigint('created_by_user_id', { mode: 'number' }).notNull(),
+        lastMessageAt: timestamp('last_message_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.campaignId],
+            foreignColumns: [thesisCampaigns.id],
+            name: 'chat_rooms_campaign_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.supervisorUserId],
+            foreignColumns: [supervisors.userId],
+            name: 'chat_rooms_supervisor_user_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.studentUserId],
+            foreignColumns: [students.userId],
+            name: 'chat_rooms_student_user_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.directUserLowId],
+            foreignColumns: [users.id],
+            name: 'chat_rooms_direct_user_low_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.directUserHighId],
+            foreignColumns: [users.id],
+            name: 'chat_rooms_direct_user_high_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.createdByUserId],
+            foreignColumns: [users.id],
+            name: 'chat_rooms_created_by_user_id_fkey',
+        }).onDelete('restrict'),
+        uniqueIndex('uq_chat_rooms_supervision_direct')
+            .on(table.campaignId, table.supervisorUserId, table.studentUserId)
+            .where(sql`room_type = 'supervision_direct'`),
+        uniqueIndex('uq_chat_rooms_supervisor_group')
+            .on(table.campaignId, table.supervisorUserId)
+            .where(sql`room_type = 'supervisor_group'`),
+        uniqueIndex('uq_chat_rooms_admin_direct')
+            .on(table.directUserLowId, table.directUserHighId)
+            .where(sql`room_type = 'admin_direct'`),
+        index('idx_chat_rooms_campaign')
+            .on(table.campaignId)
+            .where(sql`campaign_id IS NOT NULL`),
+        index('idx_chat_rooms_last_message').on(table.lastMessageAt, table.id),
+        check(
+            'chk_chat_rooms_title_not_blank',
+            sql`title IS NULL OR length(btrim(title)) > 0`,
+        ),
+    ],
+);
+
+export const chatParticipants = pgTable(
+    'chat_participants',
+    {
+        roomId: bigint('room_id', { mode: 'number' }).notNull(),
+        userId: bigint('user_id', { mode: 'number' }).notNull(),
+        joinedAt: timestamp('joined_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        lastReadMessageId: bigint('last_read_message_id', { mode: 'number' })
+            .default(0)
+            .notNull(),
+        lastReadAt: timestamp('last_read_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        isMuted: boolean('is_muted').default(false).notNull(),
+        lastEmailNotifiedMessageId: bigint('last_email_notified_message_id', {
+            mode: 'number',
+        })
+            .default(0)
+            .notNull(),
+        lastEmailNotifiedAt: timestamp('last_email_notified_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.roomId],
+            foreignColumns: [chatRooms.id],
+            name: 'chat_participants_room_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.userId],
+            foreignColumns: [users.id],
+            name: 'chat_participants_user_id_fkey',
+        }).onDelete('restrict'),
+        primaryKey({
+            columns: [table.roomId, table.userId],
+            name: 'chat_participants_pkey',
+        }),
+        index('idx_chat_participants_user').on(table.userId, table.roomId),
+        check(
+            'chk_chat_participants_last_read_non_negative',
+            sql`last_read_message_id >= 0`,
+        ),
+        check(
+            'chk_chat_participants_last_notified_non_negative',
+            sql`last_email_notified_message_id >= 0`,
+        ),
+    ],
+);
+
+export const chatMessages = pgTable(
+    'chat_messages',
+    {
+        id: bigint({ mode: 'number' })
+            .primaryKey()
+            .generatedAlwaysAsIdentity({ name: 'chat_messages_id_seq' }),
+        roomId: bigint('room_id', { mode: 'number' }).notNull(),
+        senderUserId: bigint('sender_user_id', { mode: 'number' }).notNull(),
+        content: text().notNull(),
+        clientMessageId: uuid('client_message_id'),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        editedAt: timestamp('edited_at', { withTimezone: true, mode: 'string' }),
+        deletedAt: timestamp('deleted_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.roomId],
+            foreignColumns: [chatRooms.id],
+            name: 'chat_messages_room_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.senderUserId],
+            foreignColumns: [users.id],
+            name: 'chat_messages_sender_user_id_fkey',
+        }).onDelete('restrict'),
+        index('idx_chat_messages_room_id_desc').on(table.roomId, table.id),
+        index('idx_chat_messages_sender').on(table.senderUserId),
+        uniqueIndex('uq_chat_messages_client_id')
+            .on(table.roomId, table.senderUserId, table.clientMessageId)
+            .where(sql`client_message_id IS NOT NULL`),
+        check(
+            'chk_chat_messages_content_not_blank',
+            sql`length(btrim(content)) > 0 AND char_length(content) <= 4000`,
+        ),
+    ],
+);
+
+export const userNotificationPreferences = pgTable(
+    'user_notification_preferences',
+    {
+        userId: bigint('user_id', { mode: 'number' }).primaryKey().notNull(),
+        inAppToastsEnabled: boolean('in_app_toasts_enabled')
+            .default(true)
+            .notNull(),
+        soundEnabled: boolean('sound_enabled').default(false).notNull(),
+        webPushEnabled: boolean('web_push_enabled').default(true).notNull(),
+        emailMode: chatEmailMode('email_mode')
+            .default('instant_and_digest')
+            .notNull(),
+        emailInstantDelayMinutes: smallint('email_instant_delay_minutes')
+            .default(2)
+            .notNull(),
+        emailDigestIntervalHours: smallint('email_digest_interval_hours')
+            .default(12)
+            .notNull(),
+        quietHoursEnabled: boolean('quiet_hours_enabled').default(false).notNull(),
+        quietHoursStart: smallint('quiet_hours_start').default(22).notNull(),
+        quietHoursEnd: smallint('quiet_hours_end').default(8).notNull(),
+        lastDigestEmailAt: timestamp('last_digest_email_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.userId],
+            foreignColumns: [users.id],
+            name: 'user_notification_preferences_user_id_fkey',
+        }).onDelete('cascade'),
+        check(
+            'chk_user_notif_prefs_instant_delay',
+            sql`email_instant_delay_minutes BETWEEN 0 AND 60`,
+        ),
+        check(
+            'chk_user_notif_prefs_digest_interval',
+            sql`email_digest_interval_hours IN (3, 6, 12, 24)`,
+        ),
+        check(
+            'chk_user_notif_prefs_quiet_start',
+            sql`quiet_hours_start BETWEEN 0 AND 23`,
+        ),
+        check(
+            'chk_user_notif_prefs_quiet_end',
+            sql`quiet_hours_end BETWEEN 0 AND 23`,
+        ),
+    ],
+);
+
+export const pushSubscriptions = pgTable(
+    'push_subscriptions',
+    {
+        id: bigint({ mode: 'number' })
+            .primaryKey()
+            .generatedAlwaysAsIdentity({ name: 'push_subscriptions_id_seq' }),
+        userId: bigint('user_id', { mode: 'number' }).notNull(),
+        endpoint: text().notNull(),
+        p256dh: text().notNull(),
+        auth: text().notNull(),
+        userAgent: text('user_agent'),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.userId],
+            foreignColumns: [users.id],
+            name: 'push_subscriptions_user_id_fkey',
+        }).onDelete('cascade'),
+        unique('push_subscriptions_endpoint_key').on(table.endpoint),
+        index('idx_push_subscriptions_user').on(table.userId),
+        check(
+            'chk_push_subscriptions_endpoint_not_blank',
+            sql`length(btrim(endpoint)) > 0`,
+        ),
+        check(
+            'chk_push_subscriptions_keys_not_blank',
+            sql`length(btrim(p256dh)) > 0 AND length(btrim(auth)) > 0`,
+        ),
     ],
 );

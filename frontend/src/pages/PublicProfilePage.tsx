@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
@@ -10,6 +10,7 @@ import Container from 'react-bootstrap/Container';
 import Row from 'react-bootstrap/Row';
 import Spinner from 'react-bootstrap/Spinner';
 import type { UserRole } from '../api/auth';
+import { CHATS_LIST_KEY, openAdminDirectChat } from '../api/chats';
 import { ApiError } from '../api/client';
 import { DEGREE_LEVEL_LABELS, type DegreeLevel } from '../api/educationalPrograms';
 import { ORG_UNIT_TYPE_LABELS } from '../api/orgUnits';
@@ -104,9 +105,11 @@ function DetailRow({ label, value }: { label: string; value?: string | number | 
 export default function PublicProfilePage() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
     const { user } = useAuth();
     const isCompactRadar = useMediaQuery(RADAR_COMPACT_QUERY);
     const [activeCriterionId, setActiveCriterionId] = useState<number | null>(null);
+    const [chatError, setChatError] = useState<string | null>(null);
 
     const parsedId = Number(id);
     const isValidId = Number.isInteger(parsedId) && parsedId > 0;
@@ -116,6 +119,22 @@ export default function PublicProfilePage() {
         queryFn: () => fetchPublicUserProfile(parsedId),
         enabled: isValidId,
         retry: false,
+    });
+
+    const openChatMutation = useMutation({
+        mutationFn: (targetUserId: number) => openAdminDirectChat(targetUserId),
+        onSuccess: (room) => {
+            setChatError(null);
+            void queryClient.invalidateQueries({ queryKey: CHATS_LIST_KEY });
+            void navigate(`/chats/${room.id}`);
+        },
+        onError: (err) => {
+            setChatError(
+                err instanceof ApiError
+                    ? err.message
+                    : 'Не вдалося відкрити чат із цим користувачем.',
+            );
+        },
     });
 
     const handleBack = () => {
@@ -173,6 +192,7 @@ export default function PublicProfilePage() {
         .map((unit) => unit.shortName?.trim() || unit.name)
         .join(' › ');
     const isOwnProfile = user?.id === data.id;
+    const canAdminMessage = user?.role === 'admin' && !isOwnProfile && data.isActive;
 
     let subtitle: string | null = null;
     if (data.supervisor) {
@@ -209,13 +229,44 @@ export default function PublicProfilePage() {
                         <i className="bi bi-arrow-left me-1" />
                         Назад
                     </Button>
-                    {isOwnProfile && (
-                        <Link to="/profile" className="btn btn-sm btn-outline-primary">
-                            <i className="bi bi-person-gear me-1" />
-                            Мій профіль
-                        </Link>
-                    )}
+                    <div className="d-flex flex-wrap align-items-center gap-2">
+                        {canAdminMessage && (
+                            <Button
+                                variant="primary"
+                                size="sm"
+                                disabled={openChatMutation.isPending}
+                                onClick={() => {
+                                    setChatError(null);
+                                    openChatMutation.mutate(data.id);
+                                }}
+                            >
+                                {openChatMutation.isPending ? (
+                                    <Spinner size="sm" className="me-1" />
+                                ) : (
+                                    <i className="bi bi-chat-dots me-1" />
+                                )}
+                                Написати в чат
+                            </Button>
+                        )}
+                        {isOwnProfile && (
+                            <Link to="/profile" className="btn btn-sm btn-outline-primary">
+                                <i className="bi bi-person-gear me-1" />
+                                Мій профіль
+                            </Link>
+                        )}
+                    </div>
                 </div>
+
+                {chatError && (
+                    <Alert
+                        variant="danger"
+                        dismissible
+                        onClose={() => setChatError(null)}
+                        className="py-2 mb-3 small"
+                    >
+                        {chatError}
+                    </Alert>
+                )}
 
                 {!data.isActive && (
                     <Alert variant="warning" className="py-2 mb-3 small">

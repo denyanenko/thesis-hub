@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
@@ -19,6 +20,7 @@ import {
     type CampaignSupervisorItem,
     type CampaignWorkspaceResponse,
 } from '../../api/campaigns';
+import { CHATS_LIST_KEY, openThesisChat } from '../../api/chats';
 import { ApiError } from '../../api/client';
 import AnonymousReviewCard from './AnonymousReviewCard';
 import {
@@ -219,6 +221,8 @@ export default function StudentCampaignViews({
     workspace,
     onWorkspaceUpdated,
 }: StudentCampaignViewsProps) {
+    const navigate = useNavigate();
+    const queryClient = useQueryClient();
     const { uiMode, campaign, supervisors, myThesis, myRequests } = workspace;
     const [selectedSupervisor, setSelectedSupervisor] = useState<CampaignSupervisorItem | null>(
         null,
@@ -228,6 +232,8 @@ export default function StudentCampaignViews({
     const [showRequestHistory, setShowRequestHistory] = useState(false);
     const [actionError, setActionError] = useState<string | null>(null);
     const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+    const [openingThesisChat, setOpeningThesisChat] = useState(false);
+    const [thesisChatError, setThesisChatError] = useState<string | null>(null);
 
     const activeQueue = useMemo(
         () =>
@@ -334,6 +340,25 @@ export default function StudentCampaignViews({
         setActionError(null);
         setActionSuccess(null);
         setSelectedSupervisor(sup);
+    };
+
+    const handleOpenThesisChat = async () => {
+        if (!myThesis) return;
+        setThesisChatError(null);
+        setOpeningThesisChat(true);
+        try {
+            const room = await openThesisChat(myThesis.id);
+            void queryClient.invalidateQueries({ queryKey: CHATS_LIST_KEY });
+            void navigate(`/chats/${room.id}`);
+        } catch (err) {
+            setThesisChatError(
+                err instanceof ApiError
+                    ? err.message
+                    : 'Не вдалося відкрити чат із науковим керівником.',
+            );
+        } finally {
+            setOpeningThesisChat(false);
+        }
     };
 
     if (uiMode === 'student_preparation') {
@@ -935,6 +960,17 @@ export default function StudentCampaignViews({
 
     return (
         <div className="d-flex flex-column gap-4">
+            {thesisChatError && (
+                <Alert
+                    variant="danger"
+                    dismissible
+                    onClose={() => setThesisChatError(null)}
+                    className="mb-0"
+                >
+                    {thesisChatError}
+                </Alert>
+            )}
+
             <Row className="g-4">
                 <Col lg={8}>
                     <Card className="border-0 shadow-sm h-100">
@@ -1030,7 +1066,7 @@ export default function StudentCampaignViews({
 
                 <Col lg={4}>
                     <Card className="border-0 shadow-sm h-100">
-                        <Card.Body className="p-4">
+                        <Card.Body className="p-4 d-flex flex-column">
                             <div className="text-uppercase small fw-semibold text-muted mb-3">
                                 Науковий керівник
                             </div>
@@ -1072,6 +1108,28 @@ export default function StudentCampaignViews({
                                         {myThesis.supervisor.email}
                                     </a>
                                 </div>
+                            </div>
+
+                            <div className="mt-auto pt-3">
+                                <Button
+                                    variant="primary"
+                                    size="sm"
+                                    className="w-100"
+                                    disabled={openingThesisChat}
+                                    onClick={() => void handleOpenThesisChat()}
+                                >
+                                    {openingThesisChat ? (
+                                        <>
+                                            <Spinner size="sm" className="me-2" />
+                                            Відкриття чату…
+                                        </>
+                                    ) : (
+                                        <>
+                                            <i className="bi bi-chat-dots me-2" />
+                                            Чат з керівником
+                                        </>
+                                    )}
+                                </Button>
                             </div>
                         </Card.Body>
                     </Card>
