@@ -81,11 +81,11 @@ export async function confirmEmailChange(token: string): Promise<string> {
     return data.message;
 }
 
-export async function revertEmailChange(token: string): Promise<ResetTokenResponse> {
-    const { data } = await http.post<ResetTokenResponse>('/auth/change-email/revert', {
+export async function emergencyLockEmailChange(token: string): Promise<string> {
+    const { data } = await http.post<MessageResponse>('/auth/change-email/emergency-lock', {
         token,
     });
-    return data;
+    return data.message;
 }
 
 export async function fetchMe(): Promise<AuthUser> {

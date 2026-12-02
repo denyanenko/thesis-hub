@@ -13,7 +13,7 @@ import {
   chatUnreadDigestTemplate,
   confirmEmailChangeTemplate,
   emailChangedTemplate,
-  emailChangeRevertedTemplate,
+  emailChangeLockedTemplate,
   passwordChangedTemplate,
   resetPasswordTemplate,
   userInvitationTemplate,
@@ -89,21 +89,21 @@ export class MailService implements OnModuleInit {
     await this.send({ to, ...confirmEmailChangeTemplate(link, to) });
   }
 
-  /** Лист на стару адресу з 24-годинним посиланням для відкату зміни пошти. */
+  /** Лист на стару адресу з 24-годинним посиланням для екстреного блокування акаунта. */
   async sendEmailChangedEmail(
     oldEmail: string,
     newEmail: string,
-    revertLink: string,
+    emergencyLockLink: string,
   ): Promise<void> {
     await this.send({
       to: oldEmail,
-      ...emailChangedTemplate(newEmail, revertLink),
+      ...emailChangedTemplate(newEmail, emergencyLockLink),
     });
   }
 
-  /** Сповіщення на нову адресу, якщо зміну пошти було скасовано зі старої скриньки. */
-  async sendEmailChangeRevertedEmail(to: string): Promise<void> {
-    await this.send({ to, ...emailChangeRevertedTemplate() });
+  /** Сповіщення на нову адресу, якщо акаунт заблоковано зі старої поштової скриньки. */
+  async sendEmailChangeLockedEmail(to: string): Promise<void> {
+    await this.send({ to, ...emailChangeLockedTemplate() });
   }
 
   /** Лист-запрошення новому користувачу з посиланням для активації акаунта та задання пароля. */

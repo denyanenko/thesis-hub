@@ -225,18 +225,17 @@ export class AuthController {
   @Throttle({
     ip: { ttl: minutes(5), limit: 15 },
   })
-  @Post('change-email/revert')
+  @Post('change-email/emergency-lock')
   @HttpCode(HttpStatus.OK)
-  async revertEmailChange(
+  async emergencyLockEmailChange(
     @Body() dto: TokenActionDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { resetToken } = await this.authService.revertEmailChange(dto.token);
+    await this.authService.emergencyLockEmailChange(dto.token);
     this.clearAuthCookies(res);
     return {
-      resetToken,
       message:
-        'Попередню електронну пошту повернуто, усі сеанси завершено. Встановіть новий пароль.',
+        'Акаунт тимчасово заблоковано, усі активні сеанси завершено. Зверніться до адміністратора для підтвердження особи та відновлення доступу.',
     };
   }
 

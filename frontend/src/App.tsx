@@ -5,7 +5,7 @@ import LoginPage from './pages/LoginPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
 import ConfirmEmailChangePage from './pages/ConfirmEmailChangePage';
-import RevertEmailChangePage from './pages/RevertEmailChangePage';
+import EmergencyEmailLockPage from './pages/EmergencyEmailLockPage';
 import EmergencyPasswordLockPage from './pages/EmergencyPasswordLockPage';
 import ProfilePage from './pages/ProfilePage';
 import PublicProfilePage from './pages/PublicProfilePage';
@@ -44,7 +44,7 @@ export default function App() {
                     <Route path="reset-password" element={<ResetPasswordPage />} />
                     <Route path="accept-invitation" element={<AcceptInvitationPage />} />
                     <Route path="confirm-email-change" element={<ConfirmEmailChangePage />} />
-                    <Route path="revert-email-change" element={<RevertEmailChangePage />} />
+                    <Route path="emergency-email-lock" element={<EmergencyEmailLockPage />} />
                     <Route
                         path="emergency-password-lock"
                         element={<EmergencyPasswordLockPage />}

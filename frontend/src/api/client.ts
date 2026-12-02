@@ -24,7 +24,7 @@ const NO_REFRESH = [
     '/auth/reset-password',
     '/auth/emergency-password-lock',
     '/auth/change-email/confirm',
-    '/auth/change-email/revert',
+    '/auth/change-email/emergency-lock',
     '/invitations/verify',
     '/invitations/accept',
 ];

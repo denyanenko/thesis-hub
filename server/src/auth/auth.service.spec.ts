@@ -70,7 +70,7 @@ describe('AuthService', () => {
     sendPasswordChangedEmail: ReturnType<typeof vi.fn>;
     sendConfirmEmailChangeEmail: ReturnType<typeof vi.fn>;
     sendEmailChangedEmail: ReturnType<typeof vi.fn>;
-    sendEmailChangeRevertedEmail: ReturnType<typeof vi.fn>;
+    sendEmailChangeLockedEmail: ReturnType<typeof vi.fn>;
   };
 
   let existingPasswordHash: string;
@@ -116,7 +116,7 @@ describe('AuthService', () => {
       sendPasswordChangedEmail: vi.fn().mockResolvedValue(undefined),
       sendConfirmEmailChangeEmail: vi.fn().mockResolvedValue(undefined),
       sendEmailChangedEmail: vi.fn().mockResolvedValue(undefined),
-      sendEmailChangeRevertedEmail: vi.fn().mockResolvedValue(undefined),
+      sendEmailChangeLockedEmail: vi.fn().mockResolvedValue(undefined),
     };
 
     service = new AuthService(
@@ -467,8 +467,8 @@ describe('AuthService', () => {
     });
   });
 
-  describe('requestEmailChange, confirmEmailChange & revertEmailChange', () => {
-    it('проходить повний цикл: запит → підтвердження → відкат (навіть якщо нападник змінив пароль)', async () => {
+  describe('requestEmailChange, confirmEmailChange & emergencyLockEmailChange', () => {
+    it('проходить повний цикл: запит → підтвердження → екстрене блокування (навіть якщо нападник змінив пароль)', async () => {
       const user = makeUser();
       // 1) Запит зміни пошти
       dbMock.mocks.findUser
@@ -499,56 +499,58 @@ describe('AuthService', () => {
       expect(dbMock.mocks.set.mock.calls[1][0]).toEqual({ isRevoked: true });
       expect(mailMock.sendEmailChangedEmail).toHaveBeenCalledTimes(1);
 
-      const [oldEmailTo, changedTo, revertLink] = mailMock.sendEmailChangedEmail
-        .mock.calls[0] as [string, string, string];
+      const [oldEmailTo, changedTo, emergencyLockLink] =
+        mailMock.sendEmailChangedEmail.mock.calls[0] as [
+          string,
+          string,
+          string,
+        ];
       expect(oldEmailTo).toBe('student@uni.ua');
       expect(changedTo).toBe('new-mail@uni.ua');
-      const revertToken = new URL(revertLink).searchParams.get('token')!;
-
-      // 3) Відкат на стару пошту: навіть якщо нападник УЖЕ змінив passwordHash!
-      dbMock.mocks.findUser
-        .mockResolvedValueOnce(
-          makeUser({
-            email: 'new-mail@uni.ua',
-            passwordHash: changedPasswordHash,
-          }),
-        )
-        .mockResolvedValueOnce(undefined);
-
-      const { resetToken } = await service.revertEmailChange(revertToken);
-
-      const revertUpdate = dbMock.mocks.set.mock.calls[2][0] as {
-        email: string;
-        passwordHash: string;
-      };
-      expect(revertUpdate.email).toBe('student@uni.ua');
-      expect(await argon2.verify(revertUpdate.passwordHash, 'already-changed')).toBe(
-        false,
+      const parsedLockUrl = new URL(emergencyLockLink);
+      expect(`${parsedLockUrl.origin}${parsedLockUrl.pathname}`).toBe(
+        'http://localhost:5173/emergency-email-lock',
       );
-      expect(mailMock.sendEmailChangeRevertedEmail).toHaveBeenCalledWith(
+      const lockToken = parsedLockUrl.searchParams.get('token')!;
+
+      // 3) Екстрене блокування зі старої скриньки: навіть якщо нападник УЖЕ змінив passwordHash!
+      dbMock.mocks.findUser.mockResolvedValueOnce(
+        makeUser({
+          email: 'new-mail@uni.ua',
+          passwordHash: changedPasswordHash,
+        }),
+      );
+
+      await expect(
+        service.emergencyLockEmailChange(lockToken),
+      ).resolves.toBeUndefined();
+
+      const lockUpdate = dbMock.mocks.set.mock.calls[2][0] as {
+        isActive: boolean;
+        passwordHash: string;
+        email?: string;
+      };
+      expect(lockUpdate.isActive).toBe(false);
+      expect(lockUpdate.email).toBeUndefined();
+      expect(
+        await argon2.verify(lockUpdate.passwordHash, 'already-changed'),
+      ).toBe(false);
+      expect(dbMock.mocks.set.mock.calls[3][0]).toEqual({ isRevoked: true });
+      expect(mailMock.sendEmailChangeLockedEmail).toHaveBeenCalledWith(
         'new-mail@uni.ua',
       );
 
-      // Виданий resetToken валідний для нового випадкового хешу
-      const resetPayload = await jwtService.verifyAsync<{
-        sub: number;
-        purpose: string;
-      }>(resetToken, {
-        secret: `${TEST_CONFIG.JWT_RESET_SECRET}:${revertUpdate.passwordHash}`,
-      });
-      expect(resetPayload.sub).toBe(user.id);
-      expect(resetPayload.purpose).toBe('password-reset');
-
-      // Повторний відкат тим самим токеном (коли пошта вже повернулась) відхиляється
+      // Повторне блокування тим самим токеном для вже деактивованого акаунта відхиляється
       dbMock.mocks.findUser.mockResolvedValueOnce(
         makeUser({
-          email: 'student@uni.ua',
-          passwordHash: revertUpdate.passwordHash,
+          email: 'new-mail@uni.ua',
+          isActive: false,
+          passwordHash: lockUpdate.passwordHash,
         }),
       );
-      await expect(service.revertEmailChange(revertToken)).rejects.toThrow(
-        BadRequestException,
-      );
+      await expect(
+        service.emergencyLockEmailChange(lockToken),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('відхиляє запит зміни пошти, якщо новий email уже зайнятий', async () => {

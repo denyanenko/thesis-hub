@@ -5,34 +5,31 @@ import Button from 'react-bootstrap/Button';
 import Card from 'react-bootstrap/Card';
 import Container from 'react-bootstrap/Container';
 import Spinner from 'react-bootstrap/Spinner';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ME_KEY, revertEmailChange } from '../api/auth';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ME_KEY, emergencyLockEmailChange } from '../api/auth';
 import { PROFILE_KEY } from '../api/profile';
 
-export default function RevertEmailChangePage() {
+export default function EmergencyEmailLockPage() {
     const [searchParams] = useSearchParams();
     const token = searchParams.get('token')?.trim() ?? '';
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [serverError, setServerError] = useState<string | null>(null);
+    const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-    const navigate = useNavigate();
     const queryClient = useQueryClient();
 
-    const handleRevert = async () => {
+    const handleLock = async () => {
         setServerError(null);
         setIsSubmitting(true);
         try {
-            const { resetToken, message } = await revertEmailChange(token);
+            const message = await emergencyLockEmailChange(token);
             queryClient.setQueryData(ME_KEY, null);
             queryClient.removeQueries({ queryKey: PROFILE_KEY });
-            navigate(`/reset-password?token=${encodeURIComponent(resetToken)}`, {
-                replace: true,
-                state: { infoMessage: message },
-            });
+            setSuccessMessage(message);
         } catch (err) {
             setServerError(
-                err instanceof Error ? err.message : 'Не вдалося скасувати зміну пошти',
+                err instanceof Error ? err.message : 'Не вдалося заблокувати акаунт',
             );
         } finally {
             setIsSubmitting(false);
@@ -43,16 +40,32 @@ export default function RevertEmailChangePage() {
         <Container className="py-5">
             <Card className="auth-card mx-auto shadow-sm">
                 <Card.Body className="p-4">
-                    <h1 className="h4 mb-3 text-center">🛡️ Скасування зміни пошти</h1>
+                    <h1 className="h4 mb-3 text-center">🛡️ Екстрене блокування акаунта</h1>
 
                     {!token ? (
                         <>
                             <Alert variant="danger" className="py-2">
-                                Посилання для скасування зміни пошти відсутнє або некоректне.
+                                Посилання для блокування акаунта відсутнє або некоректне.
                             </Alert>
                             <div className="d-grid gap-2">
                                 <Link to="/login" className="btn btn-outline-secondary">
                                     Повернутися до входу
+                                </Link>
+                            </div>
+                        </>
+                    ) : successMessage ? (
+                        <>
+                            <Alert variant="success" className="py-2">
+                                {successMessage}
+                            </Alert>
+                            <p className="text-muted small mb-4">
+                                Вхід до акаунта та самостійне відновлення пароля призупинено.
+                                Зверніться до адміністратора вашого підрозділу, щоб підтвердити
+                                особу, перевірити актуальну електронну пошту та відновити доступ.
+                            </p>
+                            <div className="d-grid gap-2">
+                                <Link to="/login" className="btn btn-primary">
+                                    Перейти до сторінки входу
                                 </Link>
                             </div>
                         </>
@@ -64,9 +77,10 @@ export default function RevertEmailChangePage() {
                             </Alert>
 
                             <p className="text-muted small mb-4">
-                                Після натискання кнопки система негайно поверне попередню адресу
-                                пошти, заблокує поточний пароль, завершить усі активні сеанси та
-                                відкриє сторінку для встановлення нового пароля.
+                                Після натискання кнопки система негайно деактивує акаунт, скине
+                                поточний пароль і завершить усі активні сеанси. Щоб відновити
+                                доступ і підтвердити актуальну пошту, потрібно буде звернутися до
+                                адміністратора.
                             </p>
 
                             {serverError && (
@@ -79,7 +93,7 @@ export default function RevertEmailChangePage() {
                                 <Button
                                     type="button"
                                     variant="danger"
-                                    onClick={handleRevert}
+                                    onClick={handleLock}
                                     disabled={isSubmitting}
                                 >
                                     {isSubmitting ? (
@@ -89,10 +103,10 @@ export default function RevertEmailChangePage() {
                                                 className="me-2"
                                                 aria-hidden="true"
                                             />
-                                            Відновлення акаунта…
+                                            Блокування акаунта…
                                         </>
                                     ) : (
-                                        'Повернути стару пошту й заблокувати сеанси'
+                                        'Заблокувати акаунт і завершити сеанси'
                                     )}
                                 </Button>
 

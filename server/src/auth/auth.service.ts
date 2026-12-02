@@ -48,10 +48,9 @@ interface EmailChangePayload {
   purpose: 'email-change';
 }
 
-interface EmailRevertPayload {
+interface EmailChangeEmergencyLockPayload {
   sub: number;
-  oldEmail: string;
-  purpose: 'email-change-revert';
+  purpose: 'email-change-emergency-lock';
 }
 
 export interface TokenPair {
@@ -131,12 +130,11 @@ export class AuthService implements OnModuleInit {
   }
 
   /**
-   * Токен відкату пошти прив'язується тільки до поточної (нової) пошти, а НЕ до passwordHash,
-   * щоб нападник не міг зламати кнопку відкату зміною пароля.
-   * Щойно пошту повернуто назад — user.email змінюється і токен автоматично стає одноразовим.
+   * Токен аварійного блокування після зміни пошти прив'язується тільки до поточної (нової) пошти,
+   * а НЕ до passwordHash, щоб нападник не міг зламати посилання безпеки зміною пароля.
    */
-  private getEmailRevertSecret(currentEmail: string): string {
-    return `${this.config.get('JWT_RESET_SECRET')}:email-revert:${currentEmail}`;
+  private getEmailChangeLockSecret(currentEmail: string): string {
+    return `${this.config.get('JWT_RESET_SECRET')}:email-change-lock:${currentEmail}`;
   }
 
   private async signResetToken(
@@ -555,7 +553,7 @@ export class AuthService implements OnModuleInit {
 
   /**
    * Крок 2 зміни пошти: підтверджує нову пошту, завершує всі сеанси
-   * й надсилає на стару пошту 24-годинне посилання для відкату.
+   * й надсилає на стару пошту 24-годинне посилання для екстреного блокування акаунта.
    */
   async confirmEmailChange(token: string): Promise<void> {
     const invalidTokenMessage =
@@ -627,22 +625,25 @@ export class AuthService implements OnModuleInit {
       throw err;
     }
 
-    const revertPayload: EmailRevertPayload = {
+    const lockPayload: EmailChangeEmergencyLockPayload = {
       sub: user.id,
-      oldEmail: payload.oldEmail,
-      purpose: 'email-change-revert',
+      purpose: 'email-change-emergency-lock',
     };
-    const revertToken = await this.jwtService.signAsync(revertPayload, {
-      secret: this.getEmailRevertSecret(payload.newEmail),
+    const lockToken = await this.jwtService.signAsync(lockPayload, {
+      secret: this.getEmailChangeLockSecret(payload.newEmail),
       expiresIn: '24h',
     });
-    const revertLink = this.buildFrontendLink(
-      '/revert-email-change',
-      revertToken,
+    const emergencyLockLink = this.buildFrontendLink(
+      '/emergency-email-lock',
+      lockToken,
     );
 
     void this.mailService
-      .sendEmailChangedEmail(payload.oldEmail, payload.newEmail, revertLink)
+      .sendEmailChangedEmail(
+        payload.oldEmail,
+        payload.newEmail,
+        emergencyLockLink,
+      )
       .catch((err: unknown) => {
         this.logger.warn(
           `Пошту користувача #${user.id} змінено, але не вдалося надіслати лист на стару адресу: ${(err as Error).message}`,
@@ -651,13 +652,14 @@ export class AuthService implements OnModuleInit {
   }
 
   /**
-   * Відкат несанкціонованої зміни пошти зі старої скриньки (діє 24 години):
-   * повертає стару пошту, ставить випадковий пароль, завершує всі сеанси,
-   * сповіщає нову адресу й видає 15-хвилинний reset-токен для задання нового пароля.
+   * Аварійне блокування після підозрілої зміни пошти зі старої скриньки (діє 24 години):
+   * деактивує акаунт (`isActive = false`), замінює пароль випадковим, завершує всі сеанси
+   * та сповіщає нову адресу. Пошту назад не повертає і reset-токен не видає —
+   * відновлення відбувається через адміністратора після підтвердження особи.
    */
-  async revertEmailChange(token: string): Promise<{ resetToken: string }> {
+  async emergencyLockEmailChange(token: string): Promise<void> {
     const invalidTokenMessage =
-      'Недійсне або прострочене посилання для скасування зміни пошти';
+      'Недійсне або прострочене посилання для блокування акаунта';
 
     const userId = this.extractTokenSubject(token);
     if (userId === null) {
@@ -671,79 +673,53 @@ export class AuthService implements OnModuleInit {
       throw new BadRequestException(invalidTokenMessage);
     }
 
-    let payload: EmailRevertPayload;
     try {
-      payload = await this.jwtService.verifyAsync<EmailRevertPayload>(token, {
-        secret: this.getEmailRevertSecret(user.email),
-      });
-      if (
-        payload.purpose !== 'email-change-revert' ||
-        typeof payload.oldEmail !== 'string'
-      ) {
+      const payload =
+        await this.jwtService.verifyAsync<EmailChangeEmergencyLockPayload>(
+          token,
+          {
+            secret: this.getEmailChangeLockSecret(user.email),
+          },
+        );
+      if (payload.purpose !== 'email-change-emergency-lock') {
         throw new Error('Invalid token payload');
       }
     } catch {
       throw new BadRequestException(invalidTokenMessage);
     }
 
-    const existingWithOldEmail = await this.db.query.users.findFirst({
-      where: eq(users.email, payload.oldEmail),
-    });
-    if (existingWithOldEmail && existingWithOldEmail.id !== user.id) {
-      throw new ConflictException(
-        'Стару електронну пошту вже зайнято іншим акаунтом. Зверніться до адміністратора.',
-      );
-    }
-
-    const previousNewEmail = user.email;
     const lockedPasswordHash = await argon2.hash(
       crypto.randomBytes(32).toString('hex'),
     );
 
-    try {
-      await this.db.transaction(async (tx) => {
-        await tx
-          .update(users)
-          .set({
-            email: payload.oldEmail,
-            passwordHash: lockedPasswordHash,
-            updatedAt: new Date().toISOString(),
-          })
-          .where(eq(users.id, user.id));
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({
+          isActive: false,
+          passwordHash: lockedPasswordHash,
+          updatedAt: new Date().toISOString(),
+        })
+        .where(eq(users.id, user.id));
 
-        await tx
-          .update(refreshTokens)
-          .set({ isRevoked: true })
-          .where(
-            and(
-              eq(refreshTokens.userId, user.id),
-              eq(refreshTokens.isRevoked, false),
-            ),
-          );
-      });
-    } catch (err) {
-      if (isPgUniqueViolation(err)) {
-        throw new ConflictException(
-          'Стару електронну пошту вже зайнято іншим акаунтом. Зверніться до адміністратора.',
+      await tx
+        .update(refreshTokens)
+        .set({ isRevoked: true })
+        .where(
+          and(
+            eq(refreshTokens.userId, user.id),
+            eq(refreshTokens.isRevoked, false),
+          ),
         );
-      }
-      throw err;
-    }
+    });
 
     void this.mailService
-      .sendEmailChangeRevertedEmail(previousNewEmail)
+      .sendEmailChangeLockedEmail(user.email)
       .catch((err: unknown) => {
         this.logger.warn(
-          `Зміну пошти користувача #${user.id} скасовано, але не вдалося сповістити ${previousNewEmail}: ${(err as Error).message}`,
+          `Акаунт користувача #${user.id} заблоковано після скарги на зміну пошти, але не вдалося сповістити ${user.email}: ${(err as Error).message}`,
         );
       });
-
-    const resetToken = await this.signResetToken(
-      user.id,
-      lockedPasswordHash,
-      '15m',
-    );
-    return { resetToken };
   }
 
   /**
