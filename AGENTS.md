@@ -22,6 +22,7 @@ thesis-hub/
 │   │   ├── groups/                 # Академічні групи (CRUD, архівування/випуск, scope кафедр)
 │   │   ├── invitations/            # Запрошення користувачів (одиночні та масові, .xlsx/.csv шаблони й імпорт, активація акаунтів)
 │   │   ├── mail/                   # Nodemailer + шаблони листів
+│   │   ├── notifications/          # Центр системних сповіщень про ключові події кампаній та заявок (дзвіночок In-App, Socket.IO, багаторівнева доставка Web Push / Email)
 │   │   ├── org-units/              # Дерево оргструктури, OrgScopeService, правила ієрархії
 │   │   ├── profile/                # Профіль поточного користувача та аналітичні поля наукового керівника
 │   │   ├── review-criteria/        # Загальноуніверситетський довідник критеріїв оцінювання керівників (керується супер-адміном)
@@ -30,12 +31,12 @@ thesis-hub/
 │   └── seed-output/                # Згенеровані dev-облікові дані (.gitignore — ніколи не комітити)
 ├── frontend/                       # Frontend: React 19 + Vite + React-Bootstrap + React Query
 │   ├── public/
-│   │   └── sw.js                   # Service Worker для Web Push сповіщень чатів
+│   │   └── sw.js                   # Service Worker для Web Push сповіщень чатів і системних подій
 │   └── src/
 │       ├── api/                    # Axios client з auto-refresh (client.ts) та API-модулі
 │       ├── auth/                   # ProtectedRoute, useAuth, useProfile
-│       ├── chats/                  # ChatRealtimeContext + ChatRealtimeProvider (Socket.IO, unread-лічильник, toast-сповіщення)
-│       ├── components/             # Спільні та доменні компоненти
+│       ├── chats/                  # ChatRealtimeContext + ChatRealtimeProvider (Socket.IO, unread-лічильники, toast-сповіщення)
+│       ├── components/             # Спільні та доменні компоненти (включно з NotificationBell у шапці)
 │       ├── hooks/                  # Спільні хуки (useDebouncedSearch, useProgressiveList, useMediaQuery/useIsDesktop)
 │       ├── pages/                  # Сторінки маршрутів
 │       └── utils/                  # Чисті клієнтські утиліти (двофазний TOPSIS у topsis.ts, Web Push / звук у webPush.ts)

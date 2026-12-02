@@ -77,6 +77,18 @@ export const chatEmailMode = pgEnum('chat_email_mode', [
     'instant_and_digest',
     'digest_only',
 ]);
+export const systemNotificationType = pgEnum('system_notification_type', [
+    'supervision_request_received',
+    'supervision_request_accepted',
+    'supervision_request_rejected',
+    'supervision_request_expired',
+    'supervision_request_withdrawn',
+    'thesis_assigned',
+    'thesis_unassigned',
+    'thesis_status_updated',
+    'campaign_student_override',
+    'campaign_supervisor_updated',
+]);
 
 export const orgUnits = pgTable(
     'org_units',
@@ -1299,6 +1311,9 @@ export const userNotificationPreferences = pgTable(
         emailDigestIntervalHours: smallint('email_digest_interval_hours')
             .default(12)
             .notNull(),
+        systemEventsEmailEnabled: boolean('system_events_email_enabled')
+            .default(true)
+            .notNull(),
         quietHoursEnabled: boolean('quiet_hours_enabled').default(false).notNull(),
         quietHoursStart: smallint('quiet_hours_start').default(22).notNull(),
         quietHoursEnd: smallint('quiet_hours_end').default(8).notNull(),
@@ -1371,6 +1386,64 @@ export const pushSubscriptions = pgTable(
         check(
             'chk_push_subscriptions_keys_not_blank',
             sql`length(btrim(p256dh)) > 0 AND length(btrim(auth)) > 0`,
+        ),
+    ],
+);
+
+export const systemNotifications = pgTable(
+    'system_notifications',
+    {
+        id: bigint({ mode: 'number' })
+            .primaryKey()
+            .generatedAlwaysAsIdentity({ name: 'system_notifications_id_seq' }),
+        userId: bigint('user_id', { mode: 'number' }).notNull(),
+        type: systemNotificationType('type').notNull(),
+        title: text().notNull(),
+        body: text().notNull(),
+        actionUrl: text('action_url'),
+        campaignId: bigint('campaign_id', { mode: 'number' }),
+        isRead: boolean('is_read').default(false).notNull(),
+        readAt: timestamp('read_at', { withTimezone: true, mode: 'string' }),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.userId],
+            foreignColumns: [users.id],
+            name: 'system_notifications_user_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.campaignId],
+            foreignColumns: [thesisCampaigns.id],
+            name: 'system_notifications_campaign_id_fkey',
+        }).onDelete('set null'),
+        index('idx_system_notifications_user_id_desc').on(
+            table.userId,
+            table.id,
+        ),
+        index('idx_system_notifications_user_unread')
+            .on(table.userId)
+            .where(sql`is_read = false`),
+        index('idx_system_notifications_campaign')
+            .on(table.campaignId)
+            .where(sql`campaign_id IS NOT NULL`),
+        check(
+            'chk_system_notifications_title_not_blank',
+            sql`length(btrim(title)) > 0 AND char_length(title) <= 200`,
+        ),
+        check(
+            'chk_system_notifications_body_not_blank',
+            sql`length(btrim(body)) > 0 AND char_length(body) <= 1000`,
+        ),
+        check(
+            'chk_system_notifications_action_url_not_blank',
+            sql`action_url IS NULL OR length(btrim(action_url)) > 0`,
+        ),
+        check(
+            'chk_system_notifications_read_consistency',
+            sql`is_read = true OR read_at IS NULL`,
         ),
     ],
 );

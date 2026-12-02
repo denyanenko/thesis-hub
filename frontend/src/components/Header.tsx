@@ -12,6 +12,7 @@ import { useAuth } from '../auth/useAuth';
 import { useChatRealtime } from '../chats/ChatRealtimeContext';
 import type { UserRole } from '../api/auth';
 import logo from '../assets/logo.svg';
+import NotificationBell from './NotificationBell';
 
 interface NavLinkItem {
     kind: 'link';
@@ -135,9 +136,54 @@ export default function Header() {
                     />
                 </Navbar.Brand>
 
-                <Navbar.Toggle aria-controls="main-nav" />
-                <Navbar.Collapse id="main-nav">
-                    <Nav className="me-auto mb-2 mb-lg-0 gap-lg-1">
+                <div className="d-flex align-items-center gap-2 order-lg-2">
+                    {loading ? null : user ? (
+                        <>
+                            <NotificationBell onNavigate={closeMenu} />
+                            <Dropdown align="end">
+                                <Dropdown.Toggle
+                                    variant="outline-secondary"
+                                    className="d-flex align-items-center"
+                                    aria-label="Меню користувача"
+                                    disabled={loggingOut}
+                                >
+                                    {loggingOut ? (
+                                        <Spinner size="sm" className="me-lg-2" aria-hidden="true" />
+                                    ) : (
+                                        <i className="bi bi-person-circle me-lg-2 fs-5" />
+                                    )}
+                                    <span className="d-none d-lg-inline">
+                                        {loggingOut ? 'Вихід…' : user.email}
+                                    </span>
+                                </Dropdown.Toggle>
+                                <Dropdown.Menu>
+                                    <Dropdown.Item as={Link} to="/profile" onClick={closeMenu}>
+                                        Профіль
+                                    </Dropdown.Item>
+                                    <Dropdown.Divider />
+                                    <Dropdown.Item as="button" onClick={handleLogout}>
+                                        Вийти
+                                    </Dropdown.Item>
+                                </Dropdown.Menu>
+                            </Dropdown>
+                        </>
+                    ) : (
+                        <Link
+                            className="btn btn-outline-primary"
+                            to="/login"
+                            onClick={closeMenu}
+                        >
+                            Увійти
+                        </Link>
+                    )}
+
+                    {visibleItems.length > 0 && (
+                        <Navbar.Toggle aria-controls="main-nav" className="ms-1" />
+                    )}
+                </div>
+
+                <Navbar.Collapse id="main-nav" className="order-lg-1">
+                    <Nav className="me-auto my-2 my-lg-0 gap-lg-1">
                         {visibleItems.map((entry) => {
                             if (entry.kind === 'link') {
                                 const showChatUnread =
@@ -218,45 +264,6 @@ export default function Header() {
                             );
                         })}
                     </Nav>
-
-                    <div className="d-flex">
-                        {loading ? null : user ? (
-                            <Dropdown align={{ lg: 'end' }}>
-                                <Dropdown.Toggle
-                                    variant="outline-secondary"
-                                    className="d-flex align-items-center"
-                                    aria-label="Меню користувача"
-                                    disabled={loggingOut}
-                                >
-                                    {loggingOut ? (
-                                        <Spinner size="sm" className="me-2" aria-hidden="true" />
-                                    ) : (
-                                        <i className="bi bi-person-circle me-2 fs-5" />
-                                    )}
-                                    <span className="d-none d-lg-inline">
-                                        {loggingOut ? 'Вихід…' : user.email}
-                                    </span>
-                                </Dropdown.Toggle>
-                                <Dropdown.Menu>
-                                    <Dropdown.Item as={Link} to="/profile" onClick={closeMenu}>
-                                        Профіль
-                                    </Dropdown.Item>
-                                    <Dropdown.Divider />
-                                    <Dropdown.Item as="button" onClick={handleLogout}>
-                                        Вийти
-                                    </Dropdown.Item>
-                                </Dropdown.Menu>
-                            </Dropdown>
-                        ) : (
-                            <Link
-                                className="btn btn-outline-primary"
-                                to="/login"
-                                onClick={closeMenu}
-                            >
-                                Увійти
-                            </Link>
-                        )}
-                    </div>
                 </Navbar.Collapse>
             </Container>
         </Navbar>

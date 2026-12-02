@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import type { Server } from 'socket.io';
 import type {
+  SystemSocketNotificationEvent,
+  SystemSocketNotificationReadEvent,
+} from '../notifications/notifications.types.js';
+import type {
   ChatSocketNewMessageEvent,
   ChatSocketPresenceEvent,
   ChatSocketReadSyncEvent,
@@ -116,5 +120,25 @@ export class ChatRealtimeService {
     for (const userId of recipientUserIds) {
       this.server.to(getUserSocketRoom(userId)).emit('chat:presence', payload);
     }
+  }
+
+  emitSystemNotification(
+    userId: number,
+    payload: SystemSocketNotificationEvent,
+  ): void {
+    if (!this.server) return;
+    this.server
+      .to(getUserSocketRoom(userId))
+      .emit('system:notification', payload);
+  }
+
+  emitSystemNotificationRead(
+    userId: number,
+    payload: SystemSocketNotificationReadEvent,
+  ): void {
+    if (!this.server) return;
+    this.server
+      .to(getUserSocketRoom(userId))
+      .emit('system:notification_read', payload);
   }
 }

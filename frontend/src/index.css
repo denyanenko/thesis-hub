@@ -867,3 +867,71 @@ html {
 .chat-toast-body:hover {
     background-color: var(--bs-tertiary-bg);
 }
+
+/* Центр системних сповіщень (дзвіночок у шапці) */
+.notification-bell-toggle::after {
+    display: none !important;
+}
+
+.notification-bell-badge {
+    position: absolute;
+    top: -0.35rem;
+    right: -0.4rem;
+    font-size: 0.65rem;
+    padding: 0.22em 0.48em;
+    line-height: 1;
+}
+
+.notification-bell-menu {
+    width: min(390px, calc(100vw - 1.5rem));
+    overflow: hidden;
+}
+
+.notification-bell-list {
+    max-height: min(65vh, 460px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.notification-item {
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+
+.notification-item:hover,
+.notification-item:focus-visible {
+    background-color: var(--bs-tertiary-bg);
+    outline: none;
+}
+
+.notification-item.is-unread {
+    background-color: rgba(var(--bs-primary-rgb), 0.05);
+}
+
+.notification-item.is-unread:hover,
+.notification-item.is-unread:focus-visible {
+    background-color: rgba(var(--bs-primary-rgb), 0.09);
+}
+
+.notification-icon-wrap {
+    width: 2rem;
+    height: 2rem;
+    font-size: 0.95rem;
+    margin-top: 0.1rem;
+}
+
+.notification-unread-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--bs-primary);
+    flex-shrink: 0;
+}
+
+.notification-item-time {
+    font-size: 0.74rem;
+}
+
+.notification-mark-btn {
+    font-size: 0.75rem;
+}

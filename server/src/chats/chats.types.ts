@@ -117,6 +117,7 @@ export interface UserNotificationPreferencesResponse {
   emailMode: ChatEmailMode;
   emailInstantDelayMinutes: number;
   emailDigestIntervalHours: number;
+  systemEventsEmailEnabled: boolean;
   quietHoursEnabled: boolean;
   quietHoursStart: number;
   quietHoursEnd: number;

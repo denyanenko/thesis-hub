@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import Toast from 'react-bootstrap/Toast';
 import ToastContainer from 'react-bootstrap/ToastContainer';
 import { io, type Socket } from 'socket.io-client';
+import { CAMPAIGNS_KEY, campaignWorkspaceKey } from '../api/campaigns';
 import {
     CHAT_PREFS_KEY,
     CHATS_LIST_KEY,
@@ -24,6 +25,14 @@ import {
     type ChatRoomsListResponse,
     type ChatUnreadSummaryResponse,
 } from '../api/chats';
+import {
+    NOTIFICATIONS_LIST_KEY,
+    NOTIFICATIONS_UNREAD_KEY,
+    fetchNotificationsUnreadCount,
+    markNotificationRead,
+    type SystemNotificationsListResponse,
+    type SystemNotificationUnreadCountResponse,
+} from '../api/notifications';
 import { refreshAccessToken } from '../api/client';
 import { useAuth } from '../auth/useAuth';
 import { APP_NAME } from '../config';
@@ -35,18 +44,31 @@ import {
     type ChatSocketReadPayload,
     type ChatSocketRoomUpdatedPayload,
     type ChatSocketTypingPayload,
+    type SystemSocketNotificationPayload,
+    type SystemSocketNotificationReadPayload,
 } from './ChatRealtimeContext';
 
-interface IncomingToast {
-    id: string;
-    roomId: number;
-    roomTitle: string;
-    senderName: string;
-    preview: string;
-    createdAt: string;
-}
+type IncomingToast =
+    | {
+          kind: 'chat';
+          id: string;
+          roomId: number;
+          roomTitle: string;
+          senderName: string;
+          preview: string;
+          createdAt: string;
+      }
+    | {
+          kind: 'system';
+          id: string;
+          notificationId: number;
+          title: string;
+          preview: string;
+          actionUrl: string | null;
+          createdAt: string;
+      };
 
-function truncateText(text: string, maxLen = 110): string {
+function truncateText(text: string, maxLen = 130): string {
     const normalized = text.replace(/\s+/g, ' ').trim();
     if (normalized.length <= maxLen) return normalized;
     return `${normalized.slice(0, maxLen - 1).trimEnd()}…`;
@@ -84,6 +106,13 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
         staleTime: 30_000,
     });
 
+    const { data: systemUnreadSummary } = useQuery({
+        queryKey: NOTIFICATIONS_UNREAD_KEY,
+        queryFn: fetchNotificationsUnreadCount,
+        enabled: Boolean(user),
+        staleTime: 30_000,
+    });
+
     const { data: notifPrefs } = useQuery({
         queryKey: CHAT_PREFS_KEY,
         queryFn: fetchNotificationPreferences,
@@ -102,17 +131,19 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
     }, [user?.id]);
 
     const totalUnread = user ? (unreadSummary?.totalUnread ?? 0) : 0;
+    const systemUnreadCount = user ? (systemUnreadSummary?.unreadCount ?? 0) : 0;
+    const combinedUnread = totalUnread + systemUnreadCount;
 
-    // Оновлюємо заголовок вкладки браузера при наявності непрочитаних
+    // Оновлюємо заголовок вкладки браузера при наявності непрочитаних повідомлень або системних сповіщень
     useEffect(() => {
         const baseTitle = document.title.replace(/^\(\d+\+?\)\s*/, '') || APP_NAME;
-        if (totalUnread > 0) {
-            const label = totalUnread > 99 ? '99+' : String(totalUnread);
+        if (combinedUnread > 0) {
+            const label = combinedUnread > 99 ? '99+' : String(combinedUnread);
             document.title = `(${label}) ${baseTitle}`;
         } else {
             document.title = baseTitle;
         }
-    }, [totalUnread]);
+    }, [combinedUnread]);
 
     // Підключення Socket.IO при автентифікації
     useEffect(() => {
@@ -145,6 +176,8 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
             }
             void queryClient.invalidateQueries({ queryKey: CHATS_UNREAD_KEY });
             void queryClient.invalidateQueries({ queryKey: CHATS_LIST_KEY });
+            void queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_UNREAD_KEY });
+            void queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_LIST_KEY });
         });
 
         socket.on('disconnect', () => {
@@ -244,11 +277,12 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
                         const senderName =
                             `${payload.message.sender.firstName} ${payload.message.sender.lastName}`.trim();
                         const toastItem: IncomingToast = {
-                            id: `${payload.roomId}-${payload.message.id}`,
+                            kind: 'chat',
+                            id: `chat-${payload.roomId}-${payload.message.id}`,
                             roomId: payload.roomId,
                             roomTitle: payload.roomTitle,
                             senderName,
-                            preview: truncateText(payload.message.content),
+                            preview: truncateText(payload.message.content, 110),
                             createdAt: payload.message.createdAt,
                         };
                         setToasts((prev) => [toastItem, ...prev].slice(0, 3));
@@ -294,6 +328,95 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
             }
         });
 
+        socket.on('system:notification', (payload: SystemSocketNotificationPayload) => {
+            const { notification, showToast } = payload;
+
+            queryClient.setQueryData<SystemNotificationUnreadCountResponse>(
+                NOTIFICATIONS_UNREAD_KEY,
+                (prev) => ({
+                    unreadCount: (prev?.unreadCount ?? 0) + 1,
+                }),
+            );
+
+            queryClient.setQueryData<SystemNotificationsListResponse>(
+                NOTIFICATIONS_LIST_KEY,
+                (prev) => {
+                    if (!prev) return prev;
+                    const deduped = prev.items.filter((item) => item.id !== notification.id);
+                    return {
+                        ...prev,
+                        items: [notification, ...deduped],
+                        unreadCount: prev.unreadCount + 1,
+                    };
+                },
+            );
+
+            // Оновлюємо кеш кампаній, щоб відкритий робочий простір одразу відобразив зміни
+            void queryClient.invalidateQueries({ queryKey: CAMPAIGNS_KEY });
+            if (notification.campaignId !== null) {
+                void queryClient.invalidateQueries({
+                    queryKey: campaignWorkspaceKey(notification.campaignId),
+                });
+            }
+
+            if (showToast) {
+                const isPageVisible = document.visibilityState === 'visible';
+                const prefs = prefsRef.current;
+                const toastsEnabled = prefs?.inAppToastsEnabled ?? true;
+                const soundEnabled = prefs?.soundEnabled ?? false;
+                const hasActiveWebPush = Boolean(
+                    prefs?.webPushEnabled && prefs.activePushSubscriptionsCount > 0,
+                );
+
+                if (toastsEnabled && isPageVisible) {
+                    const toastItem: IncomingToast = {
+                        kind: 'system',
+                        id: `sys-${notification.id}`,
+                        notificationId: notification.id,
+                        title: notification.title,
+                        preview: truncateText(notification.body, 140),
+                        actionUrl: notification.actionUrl,
+                        createdAt: notification.createdAt,
+                    };
+                    setToasts((prev) => [toastItem, ...prev].slice(0, 3));
+                }
+
+                if (soundEnabled && (isPageVisible || !hasActiveWebPush)) {
+                    playSoftNotificationSound();
+                }
+            }
+        });
+
+        socket.on('system:notification_read', (payload: SystemSocketNotificationReadPayload) => {
+            queryClient.setQueryData<SystemNotificationUnreadCountResponse>(
+                NOTIFICATIONS_UNREAD_KEY,
+                { unreadCount: payload.unreadCount },
+            );
+
+            queryClient.setQueryData<SystemNotificationsListResponse>(
+                NOTIFICATIONS_LIST_KEY,
+                (prev) => {
+                    if (!prev) return prev;
+                    const nowIso = new Date().toISOString();
+                    return {
+                        ...prev,
+                        unreadCount: payload.unreadCount,
+                        items: prev.items.map((item) => {
+                            if (
+                                payload.notificationId === null ||
+                                item.id === payload.notificationId
+                            ) {
+                                return item.isRead
+                                    ? item
+                                    : { ...item, isRead: true, readAt: nowIso };
+                            }
+                            return item;
+                        }),
+                    };
+                },
+            );
+        });
+
         return () => {
             socket.disconnect();
             if (socketRef.current === socket) {
@@ -327,7 +450,9 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
             });
         }
         if (roomId !== null) {
-            setToasts((prev) => prev.filter((t) => t.roomId !== roomId));
+            setToasts((prev) =>
+                prev.filter((t) => !(t.kind === 'chat' && t.roomId === roomId)),
+            );
         }
     }, []);
 
@@ -444,6 +569,7 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
         () => ({
             isConnected,
             totalUnread,
+            systemUnreadCount,
             setFocusedRoomId,
             setFocusedRoomAtBottom,
             sendMessage,
@@ -458,6 +584,7 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
         [
             isConnected,
             totalUnread,
+            systemUnreadCount,
             setFocusedRoomId,
             setFocusedRoomAtBottom,
             sendMessage,
@@ -485,16 +612,22 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
                         <Toast
                             key={toast.id}
                             autohide
-                            delay={6000}
+                            delay={6500}
                             onClose={() =>
                                 setToasts((prev) => prev.filter((item) => item.id !== toast.id))
                             }
                             className="shadow border-0"
                         >
                             <Toast.Header closeButton>
-                                <i className="bi bi-chat-dots-fill text-primary me-2" />
+                                <i
+                                    className={
+                                        toast.kind === 'chat'
+                                            ? 'bi bi-chat-dots-fill text-primary me-2'
+                                            : 'bi bi-bell-fill text-primary me-2'
+                                    }
+                                />
                                 <strong className="me-auto text-truncate" style={{ maxWidth: 210 }}>
-                                    {toast.roomTitle}
+                                    {toast.kind === 'chat' ? toast.roomTitle : toast.title}
                                 </strong>
                                 <small className="text-muted">щойно</small>
                             </Toast.Header>
@@ -505,12 +638,23 @@ export function ChatRealtimeProvider({ children }: { children: ReactNode }) {
                                     setToasts((prev) =>
                                         prev.filter((item) => item.id !== toast.id),
                                     );
-                                    void navigate(`/chats/${toast.roomId}`);
+                                    if (toast.kind === 'chat') {
+                                        void navigate(`/chats/${toast.roomId}`);
+                                    } else {
+                                        void markNotificationRead(toast.notificationId).catch(
+                                            () => {},
+                                        );
+                                        if (toast.actionUrl) {
+                                            void navigate(toast.actionUrl);
+                                        }
+                                    }
                                 }}
                             >
-                                <div className="small fw-semibold text-body mb-1">
-                                    {toast.senderName}
-                                </div>
+                                {toast.kind === 'chat' && (
+                                    <div className="small fw-semibold text-body mb-1">
+                                        {toast.senderName}
+                                    </div>
+                                )}
                                 <div className="small text-muted text-break">{toast.preview}</div>
                             </Toast.Body>
                         </Toast>

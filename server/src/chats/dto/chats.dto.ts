@@ -134,7 +134,7 @@ export class UpdateNotificationPreferencesDto {
   webPushEnabled?: boolean;
 
   @ApiPropertyOptional({
-    description: 'Режим email-сповіщень: off | instant_and_digest | digest_only',
+    description: 'Режим email-сповіщень для чатів: off | instant_and_digest | digest_only',
     enum: VALID_EMAIL_MODES,
   })
   @IsOptional()
@@ -163,6 +163,13 @@ export class UpdateNotificationPreferencesDto {
     message: 'Інтервал дайджесту може бути 3, 6, 12 або 24 години',
   })
   emailDigestIntervalHours?: number;
+
+  @ApiPropertyOptional({
+    description: 'Надсилати email-сповіщення про ключові події кампаній та заявок',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'systemEventsEmailEnabled має бути булевим значенням' })
+  systemEventsEmailEnabled?: boolean;
 
   @ApiPropertyOptional({ description: 'Увімкнути «тихі години» для push та email' })
   @IsOptional()

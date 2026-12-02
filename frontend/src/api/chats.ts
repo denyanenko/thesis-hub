@@ -109,6 +109,7 @@ export interface UserNotificationPreferences {
     emailMode: ChatEmailMode;
     emailInstantDelayMinutes: number;
     emailDigestIntervalHours: number;
+    systemEventsEmailEnabled: boolean;
     quietHoursEnabled: boolean;
     quietHoursStart: number;
     quietHoursEnd: number;
@@ -126,6 +127,7 @@ export type UpdateNotificationPreferencesPayload = Partial<
         | 'emailMode'
         | 'emailInstantDelayMinutes'
         | 'emailDigestIntervalHours'
+        | 'systemEventsEmailEnabled'
         | 'quietHoursEnabled'
         | 'quietHoursStart'
         | 'quietHoursEnd'

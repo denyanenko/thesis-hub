@@ -53,6 +53,30 @@ export interface CampaignAvailabilitySnapshot {
   supervisors: Map<number, SupervisorAvailability>;
 }
 
+export interface QueuePromotedRequest {
+  requestId: number;
+  studentUserId: number;
+  supervisorUserId: number;
+  proposedTitleUk: string | null;
+}
+
+export interface QueueExpiredRequest {
+  requestId: number;
+  studentUserId: number;
+  supervisorUserId: number;
+  reason: string;
+}
+
+export interface QueuePromotionResult {
+  promoted: QueuePromotedRequest | null;
+  expiredQueued: QueueExpiredRequest[];
+}
+
+export interface QueueCascadeResult {
+  expiredPending: QueueExpiredRequest[];
+  promoted: QueuePromotedRequest[];
+}
+
 export async function acquireCampaignQueueLock(
   tx: QueueDbExecutor,
   campaignId: number,
@@ -265,7 +289,7 @@ export async function promoteNextQueuedRequestForStudent(
   studentUserId: number,
   nowIso: string,
   snapshot?: CampaignAvailabilitySnapshot | null,
-): Promise<number | null> {
+): Promise<QueuePromotionResult> {
   const [existingThesis] = await tx
     .select({ id: theses.id })
     .from(theses)
@@ -285,7 +309,7 @@ export async function promoteNextQueuedRequestForStudent(
       nowIso,
       REASON_STUDENT_ASSIGNED,
     );
-    return null;
+    return { promoted: null, expiredQueued: [] };
   }
 
   const [existingPending] = await tx
@@ -302,7 +326,7 @@ export async function promoteNextQueuedRequestForStudent(
 
   if (existingPending) {
     await renumberActiveQueueForStudent(tx, campaignId, studentUserId);
-    return existingPending.id;
+    return { promoted: null, expiredQueued: [] };
   }
 
   const queuedRows = await tx
@@ -310,6 +334,7 @@ export async function promoteNextQueuedRequestForStudent(
       id: supervisionRequests.id,
       supervisorUserId: supervisionRequests.supervisorUserId,
       priority: supervisionRequests.priority,
+      proposedTitleUk: supervisionRequests.proposedTitleUk,
     })
     .from(supervisionRequests)
     .where(
@@ -321,7 +346,9 @@ export async function promoteNextQueuedRequestForStudent(
     )
     .orderBy(asc(supervisionRequests.priority), asc(supervisionRequests.id));
 
-  if (queuedRows.length === 0) return null;
+  if (queuedRows.length === 0) {
+    return { promoted: null, expiredQueued: [] };
+  }
 
   const resolvedSnapshot =
     snapshot ?? (await loadCampaignAvailabilitySnapshot(tx, campaignId));
@@ -329,22 +356,30 @@ export async function promoteNextQueuedRequestForStudent(
     !resolvedSnapshot ||
     resolvedSnapshot.campaignStatus !== 'supervisor_selection'
   ) {
-    return null;
+    return { promoted: null, expiredQueued: [] };
   }
 
-  let promotedId: number | null = null;
+  let promoted: QueuePromotedRequest | null = null;
+  const expiredQueued: QueueExpiredRequest[] = [];
 
   for (const row of queuedRows) {
     const avail = resolvedSnapshot.supervisors.get(row.supervisorUserId);
     if (!avail || !avail.canAcceptRequests) {
+      const reason = avail?.unavailableReason ?? REASON_SUPERVISOR_UNAVAILABLE;
       await tx
         .update(supervisionRequests)
         .set({
           status: 'expired',
           decidedAt: nowIso,
-          statusReason: avail?.unavailableReason ?? REASON_SUPERVISOR_UNAVAILABLE,
+          statusReason: reason,
         })
         .where(eq(supervisionRequests.id, row.id));
+      expiredQueued.push({
+        requestId: row.id,
+        studentUserId,
+        supervisorUserId: row.supervisorUserId,
+        reason,
+      });
       continue;
     }
 
@@ -357,15 +392,20 @@ export async function promoteNextQueuedRequestForStudent(
         statusReason: null,
       })
       .where(eq(supervisionRequests.id, row.id));
-    promotedId = row.id;
+    promoted = {
+      requestId: row.id,
+      studentUserId,
+      supervisorUserId: row.supervisorUserId,
+      proposedTitleUk: row.proposedTitleUk ?? null,
+    };
     break;
   }
 
-  if (promotedId !== null) {
+  if (promoted !== null) {
     await renumberActiveQueueForStudent(tx, campaignId, studentUserId);
   }
 
-  return promotedId;
+  return { promoted, expiredQueued };
 }
 
 export async function expirePendingForUnavailableSupervisors(
@@ -374,9 +414,14 @@ export async function expirePendingForUnavailableSupervisors(
   supervisorUserIds: number[] | null,
   nowIso: string,
   snapshot?: CampaignAvailabilitySnapshot | null,
-): Promise<void> {
+): Promise<QueueCascadeResult> {
+  const result: QueueCascadeResult = {
+    expiredPending: [],
+    promoted: [],
+  };
+
   if (supervisorUserIds !== null && supervisorUserIds.length === 0) {
-    return;
+    return result;
   }
 
   const resolvedSnapshot =
@@ -385,7 +430,7 @@ export async function expirePendingForUnavailableSupervisors(
     !resolvedSnapshot ||
     resolvedSnapshot.campaignStatus !== 'supervisor_selection'
   ) {
-    return;
+    return result;
   }
 
   const conditions = [
@@ -414,12 +459,14 @@ export async function expirePendingForUnavailableSupervisors(
       continue;
     }
 
+    const reason = avail?.unavailableReason ?? REASON_SUPERVISOR_UNAVAILABLE;
+
     await tx
       .update(supervisionRequests)
       .set({
         status: 'expired',
         decidedAt: nowIso,
-        statusReason: avail?.unavailableReason ?? REASON_SUPERVISOR_UNAVAILABLE,
+        statusReason: reason,
       })
       .where(
         and(
@@ -428,12 +475,24 @@ export async function expirePendingForUnavailableSupervisors(
         ),
       );
 
-    await promoteNextQueuedRequestForStudent(
+    result.expiredPending.push({
+      requestId: row.id,
+      studentUserId: row.studentUserId,
+      supervisorUserId: row.supervisorUserId,
+      reason,
+    });
+
+    const promotion = await promoteNextQueuedRequestForStudent(
       tx,
       campaignId,
       row.studentUserId,
       nowIso,
       resolvedSnapshot,
     );
+    if (promotion.promoted) {
+      result.promoted.push(promotion.promoted);
+    }
   }
+
+  return result;
 }

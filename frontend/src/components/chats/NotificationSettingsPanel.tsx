@@ -216,14 +216,14 @@ export default function NotificationSettingsPanel() {
                     Сповіщення в інтерфейсі (In-App)
                 </h6>
                 <p className="small text-muted mb-2">
-                    Лічильник непрочитаних у шапці й на вкладці браузера завжди активний.
-                    Додатково можна налаштувати спливаючі повідомлення та звук.
+                    Лічильники непрочитаних у шапці (чати та дзвіночок подій) і на вкладці браузера
+                    завжди активні. Додатково можна налаштувати спливаючі сповіщення та звук.
                 </p>
                 <div className="d-flex flex-column gap-2">
                     <Form.Check
                         type="switch"
                         id="notif-inapp-toasts"
-                        label="Показувати спливаючі сповіщення (toast) про нові повідомлення на інших сторінках"
+                        label="Показувати спливаючі сповіщення (toast) про нові повідомлення та важливі події кампаній"
                         checked={prefs.inAppToastsEnabled}
                         disabled={busy}
                         onChange={(e) =>
@@ -233,7 +233,7 @@ export default function NotificationSettingsPanel() {
                     <Form.Check
                         type="switch"
                         id="notif-sound"
-                        label="Короткий звуковий сигнал при отриманні нового повідомлення"
+                        label="Короткий звуковий сигнал при отриманні нового повідомлення або сповіщення"
                         checked={prefs.soundEnabled}
                         disabled={busy}
                         onChange={(e) =>
@@ -257,9 +257,10 @@ export default function NotificationSettingsPanel() {
                     </Badge>
                 </div>
                 <p className="small text-muted mb-2">
-                    Надходять у центр сповіщень Windows/macOS/Android, коли вкладку{' '}
-                    <strong>Thesis Hub</strong> закрито або згорнуто. Поки сайт відкритий і видимий
-                    на екрані, системні push-сповіщення автоматично не дублюються.
+                    Надходять у центр сповіщень Windows/macOS/Android про повідомлення в чатах і
+                    важливі події кампаній, коли вкладку <strong>Thesis Hub</strong> закрито або
+                    згорнуто. Поки сайт відкритий і видимий на екрані, системні push-сповіщення
+                    автоматично не дублюються.
                 </p>
 
                 {!webPushSupported ? (
@@ -340,14 +341,46 @@ export default function NotificationSettingsPanel() {
                     Сповіщення на електронну пошту (Email)
                 </h6>
                 <p className="small text-muted mb-3">
-                    При появі першого непрочитаного повідомлення в чаті система надсилає один лист
-                    (після короткої затримки, якщо чат не відкрито). Подальші повідомлення не
-                    дублюються окремими листами до моменту прочитання, а за потреби надсилається
-                    зведений дайджест-нагадування.
+                    Email-сповіщення для ключових подій кампаній та для повідомлень у чатах
+                    налаштовуються незалежно.
                 </p>
 
+                <div className="mb-3 pb-3 border-bottom">
+                    <Form.Check
+                        type="switch"
+                        id="notif-system-events-email"
+                        checked={prefs.systemEventsEmailEnabled}
+                        disabled={busy}
+                        onChange={(e) =>
+                            updateMutation.mutate({
+                                systemEventsEmailEnabled: e.target.checked,
+                            })
+                        }
+                        label={
+                            <span>
+                                <span className="fw-medium">
+                                    Ключові події кампаній та заявок на керівництво
+                                </span>
+                                <span className="d-block small text-muted">
+                                    Нові заявки на керівництво, рішення керівників, автоматичне
+                                    скасування заявки через квоту, призначення або зняття роботи та
+                                    фінальні результати захисту.
+                                </span>
+                            </span>
+                        }
+                    />
+                </div>
+
                 <Form.Group className="mb-3">
-                    <Form.Label className="small fw-medium">Режим Email-сповіщень</Form.Label>
+                    <Form.Label className="small fw-medium">
+                        Режим Email-сповіщень для чатів
+                    </Form.Label>
+                    <p className="small text-muted mb-2">
+                        При появі першого непрочитаного повідомлення в чаті система надсилає один
+                        лист (після короткої затримки, якщо чат не відкрито). Подальші повідомлення
+                        не дублюються окремими листами до моменту прочитання, а за потреби
+                        надсилається зведений дайджест-нагадування.
+                    </p>
                     <div className="d-flex flex-column gap-2">
                         {(
                             [

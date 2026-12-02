@@ -17,6 +17,6 @@ import { ChatsService } from './chats.service.js';
     ChatsService,
     ChatsGateway,
   ],
-  exports: [ChatsService],
+  exports: [ChatsService, ChatRealtimeService, ChatNotificationsService],
 })
 export class ChatsModule {}

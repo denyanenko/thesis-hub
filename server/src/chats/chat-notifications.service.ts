@@ -33,6 +33,7 @@ const DEFAULT_PREFERENCES = {
   emailMode: 'instant_and_digest' as ChatEmailMode,
   emailInstantDelayMinutes: 2,
   emailDigestIntervalHours: 12,
+  systemEventsEmailEnabled: true,
   quietHoursEnabled: false,
   quietHoursStart: 22,
   quietHoursEnd: 8,
@@ -46,7 +47,7 @@ interface PushNotificationPayload {
   body: string;
   url: string;
   tag: string;
-  roomId: number;
+  roomId?: number;
 }
 
 interface UnreadEmailCandidateRow {
@@ -108,7 +109,7 @@ export function shouldSendDigestEmail(params: {
   return params.nowMs - referenceMs >= params.digestIntervalMs;
 }
 
-function getCurrentKyivHour(now: Date = new Date()): number {
+export function getCurrentKyivHour(now: Date = new Date()): number {
   const formatted = new Intl.DateTimeFormat('en-US', {
     timeZone: KYIV_TIMEZONE,
     hour: 'numeric',
@@ -224,6 +225,9 @@ export class ChatNotificationsService
       emailDigestIntervalHours:
         pref?.emailDigestIntervalHours ??
         DEFAULT_PREFERENCES.emailDigestIntervalHours,
+      systemEventsEmailEnabled:
+        pref?.systemEventsEmailEnabled ??
+        DEFAULT_PREFERENCES.systemEventsEmailEnabled,
       quietHoursEnabled:
         pref?.quietHoursEnabled ?? DEFAULT_PREFERENCES.quietHoursEnabled,
       quietHoursStart:
@@ -251,6 +255,8 @@ export class ChatNotificationsService
         dto.emailInstantDelayMinutes ?? current.emailInstantDelayMinutes,
       emailDigestIntervalHours:
         dto.emailDigestIntervalHours ?? current.emailDigestIntervalHours,
+      systemEventsEmailEnabled:
+        dto.systemEventsEmailEnabled ?? current.systemEventsEmailEnabled,
       quietHoursEnabled: dto.quietHoursEnabled ?? current.quietHoursEnabled,
       quietHoursStart: dto.quietHoursStart ?? current.quietHoursStart,
       quietHoursEnd: dto.quietHoursEnd ?? current.quietHoursEnd,
@@ -268,6 +274,7 @@ export class ChatNotificationsService
           emailMode: nextValues.emailMode,
           emailInstantDelayMinutes: nextValues.emailInstantDelayMinutes,
           emailDigestIntervalHours: nextValues.emailDigestIntervalHours,
+          systemEventsEmailEnabled: nextValues.systemEventsEmailEnabled,
           quietHoursEnabled: nextValues.quietHoursEnabled,
           quietHoursStart: nextValues.quietHoursStart,
           quietHoursEnd: nextValues.quietHoursEnd,
@@ -358,13 +365,63 @@ export class ChatNotificationsService
 
     const payload: PushNotificationPayload = {
       title: 'Thesis Hub — тестове сповіщення',
-      body: 'Web Push працює коректно! Ви отримуватимете сповіщення про нові повідомлення у чатах.',
+      body: 'Web Push працює коректно! Ви отримуватимете сповіщення про нові повідомлення та події в кампаніях.',
       url: '/chats',
       tag: 'thesis-hub-test',
       roomId: 0,
     };
 
     return this.dispatchPushToSubscriptions(subs, payload);
+  }
+
+  /**
+   * Надсилає Web Push про важливу системну подію одному користувачу,
+   * дотримуючись його налаштувань Web Push та «тихих годин».
+   */
+  async dispatchSystemEventPush(params: {
+    userId: number;
+    title: string;
+    body: string;
+    url: string;
+    tag: string;
+  }): Promise<void> {
+    if (!this.webPushConfigured) return;
+
+    const [prefRow, subsRows] = await Promise.all([
+      this.db
+        .select()
+        .from(userNotificationPreferences)
+        .where(eq(userNotificationPreferences.userId, params.userId))
+        .limit(1),
+      this.db
+        .select()
+        .from(pushSubscriptions)
+        .where(eq(pushSubscriptions.userId, params.userId)),
+    ]);
+
+    if (subsRows.length === 0) return;
+
+    const pref = prefRow[0];
+    const webPushEnabled =
+      pref?.webPushEnabled ?? DEFAULT_PREFERENCES.webPushEnabled;
+    if (!webPushEnabled) return;
+
+    const quiet = isWithinQuietHours(
+      getCurrentKyivHour(),
+      pref?.quietHoursEnabled ?? DEFAULT_PREFERENCES.quietHoursEnabled,
+      pref?.quietHoursStart ?? DEFAULT_PREFERENCES.quietHoursStart,
+      pref?.quietHoursEnd ?? DEFAULT_PREFERENCES.quietHoursEnd,
+    );
+    if (quiet) return;
+
+    const payload: PushNotificationPayload = {
+      title: params.title,
+      body: truncatePreview(params.body, 180),
+      url: params.url,
+      tag: params.tag,
+    };
+
+    await this.dispatchPushToSubscriptions(subsRows, payload);
   }
 
   /**

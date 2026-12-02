@@ -16,9 +16,11 @@ import {
   emailChangeLockedTemplate,
   passwordChangedTemplate,
   resetPasswordTemplate,
+  systemEventNotificationTemplate,
   userInvitationTemplate,
   type ChatNewMessageTemplateParams,
   type ChatUnreadDigestTemplateParams,
+  type SystemEventEmailTemplateParams,
   type UserInvitationTemplateParams,
 } from './mail.templates.js';
 
@@ -128,5 +130,13 @@ export class MailService implements OnModuleInit {
     params: ChatUnreadDigestTemplateParams,
   ): Promise<void> {
     await this.send({ to, ...chatUnreadDigestTemplate(params) });
+  }
+
+  /** Email-сповіщення про важливу подію в кампанії кваліфікаційних робіт. */
+  async sendSystemEventNotificationEmail(
+    to: string,
+    params: SystemEventEmailTemplateParams,
+  ): Promise<void> {
+    await this.send({ to, ...systemEventNotificationTemplate(params) });
   }
 }

@@ -26,6 +26,7 @@ import {
   users,
 } from '../database/schema.js';
 import type { DegreeLevel } from '../educational-programs/educational-programs.types.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { OrgScopeService } from '../org-units/org-scope.service.js';
 import type { AdminActor } from '../org-units/org-units.types.js';
 import type { UserRole } from '../users/users.types.js';
@@ -35,6 +36,7 @@ import {
   expireStudentActiveRequests,
   REASON_STUDENT_ASSIGNED,
   REASON_STUDENT_EXCLUDED,
+  type QueueCascadeResult,
 } from './campaign-requests-queue.helper.js';
 import {
   buildCampaignWorkspace,
@@ -81,6 +83,7 @@ export class CampaignsService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly scopeService: OrgScopeService,
     @Optional() private readonly chatsService?: ChatsService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   async getCatalog(actorUserId: number): Promise<CampaignCatalogResponse> {
@@ -675,6 +678,8 @@ export class CampaignsService {
       patch.defenseEndsAt = dto.defenseEndsAt;
     }
 
+    let cascadeResult: QueueCascadeResult | null = null;
+
     if (Object.keys(patch).length > 0) {
       const shouldCascadeQuotas =
         dto.defaultSupervisorQuota !== undefined &&
@@ -688,7 +693,7 @@ export class CampaignsService {
               .update(thesisCampaigns)
               .set(patch)
               .where(eq(thesisCampaigns.id, campaign.id));
-            await expirePendingForUnavailableSupervisors(
+            cascadeResult = await expirePendingForUnavailableSupervisors(
               tx,
               campaign.id,
               null,
@@ -705,6 +710,8 @@ export class CampaignsService {
         mapCampaignPgError(err);
       }
     }
+
+    await this.dispatchQueueCascadeNotifications(campaign.id, cascadeResult);
 
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
   }
@@ -957,6 +964,13 @@ export class CampaignsService {
       mapCampaignPgError(err);
     }
 
+    await this.notificationsService?.notifyCampaignStudentOverride({
+      campaignId: campaign.id,
+      studentUserId,
+      overrideType: dto.overrideType,
+      reason: dto.reason ?? null,
+    });
+
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
   }
 
@@ -1042,6 +1056,8 @@ export class CampaignsService {
     const nextNote =
       dto.note !== undefined ? dto.note : workspace.mySupervisor.note;
 
+    let cascadeResult: QueueCascadeResult | null = null;
+
     try {
       if (campaign.status === 'supervisor_selection') {
         const nowIso = new Date().toISOString();
@@ -1066,7 +1082,7 @@ export class CampaignsService {
                 note: nextNote,
               },
             });
-          await expirePendingForUnavailableSupervisors(
+          cascadeResult = await expirePendingForUnavailableSupervisors(
             tx,
             campaign.id,
             [supervisorUserId],
@@ -1097,6 +1113,8 @@ export class CampaignsService {
     } catch (err) {
       mapCampaignPgError(err);
     }
+
+    await this.dispatchQueueCascadeNotifications(campaign.id, cascadeResult);
 
     return this.getWorkspace(campaign.id, supervisorUserId, 'supervisor');
   }
@@ -1148,6 +1166,8 @@ export class CampaignsService {
     const nextNote =
       dto.note !== undefined ? dto.note : (existingOverride?.note ?? null);
 
+    let cascadeResult: QueueCascadeResult | null = null;
+
     try {
       if (campaign.status === 'supervisor_selection') {
         const nowIso = new Date().toISOString();
@@ -1173,7 +1193,7 @@ export class CampaignsService {
                 note: nextNote,
               },
             });
-          await expirePendingForUnavailableSupervisors(
+          cascadeResult = await expirePendingForUnavailableSupervisors(
             tx,
             campaign.id,
             [supervisorUserId],
@@ -1206,6 +1226,44 @@ export class CampaignsService {
       mapCampaignPgError(err);
     }
 
+    if (this.notificationsService) {
+      let notifyKind:
+        | 'invited'
+        | 'disabled'
+        | 'enabled'
+        | 'quota_changed'
+        | null = null;
+
+      if (existingOverride?.isParticipating === false && nextIsParticipating) {
+        notifyKind = 'enabled';
+      } else if (
+        !nextIsParticipating &&
+        existingOverride?.isParticipating !== false
+      ) {
+        notifyKind = 'disabled';
+      } else if (
+        existingOverride &&
+        existingOverride.maxStudents !== nextMaxStudents
+      ) {
+        notifyKind = 'quota_changed';
+      } else if (!existingOverride && nextMaxStudents !== null) {
+        notifyKind = 'quota_changed';
+      } else if (!existingOverride) {
+        notifyKind = 'invited';
+      }
+
+      if (notifyKind !== null) {
+        await this.notificationsService.notifyCampaignSupervisorUpdated({
+          campaignId: campaign.id,
+          supervisorUserId,
+          kind: notifyKind,
+          maxStudents: nextMaxStudents,
+        });
+      }
+    }
+
+    await this.dispatchQueueCascadeNotifications(campaign.id, cascadeResult);
+
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
   }
 
@@ -1225,6 +1283,8 @@ export class CampaignsService {
       );
     }
 
+    let cascadeResult: QueueCascadeResult | null = null;
+
     if (campaign.status === 'supervisor_selection') {
       const nowIso = new Date().toISOString();
       await this.db.transaction(async (tx) => {
@@ -1237,7 +1297,7 @@ export class CampaignsService {
               eq(campaignSupervisors.supervisorUserId, supervisorUserId),
             ),
           );
-        await expirePendingForUnavailableSupervisors(
+        cascadeResult = await expirePendingForUnavailableSupervisors(
           tx,
           campaign.id,
           [supervisorUserId],
@@ -1254,6 +1314,14 @@ export class CampaignsService {
           ),
         );
     }
+
+    await this.notificationsService?.notifyCampaignSupervisorUpdated({
+      campaignId: campaign.id,
+      supervisorUserId,
+      kind: 'reset',
+    });
+
+    await this.dispatchQueueCascadeNotifications(campaign.id, cascadeResult);
 
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
   }
@@ -1459,6 +1527,8 @@ export class CampaignsService {
     }
 
     const nowIso = new Date().toISOString();
+    let cascadeResult: QueueCascadeResult | null = null;
+
     try {
       await this.db.transaction(async (tx) => {
         await acquireCampaignQueueLock(tx, campaign.id);
@@ -1482,7 +1552,7 @@ export class CampaignsService {
         );
 
         if (campaign.status === 'supervisor_selection') {
-          await expirePendingForUnavailableSupervisors(
+          cascadeResult = await expirePendingForUnavailableSupervisors(
             tx,
             campaign.id,
             [supervisor.userId],
@@ -1500,6 +1570,16 @@ export class CampaignsService {
       participant.userId,
       actorUserId,
     );
+
+    await this.notificationsService?.notifyThesisAssigned({
+      campaignId: campaign.id,
+      studentUserId: participant.userId,
+      supervisorUserId: supervisor.userId,
+      titleUk: dto.titleUk ?? null,
+      isReassignment: false,
+    });
+
+    await this.dispatchQueueCascadeNotifications(campaign.id, cascadeResult);
 
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
   }
@@ -1578,6 +1658,11 @@ export class CampaignsService {
 
     if (Object.keys(patch).length > 0) {
       const supervisorChanged = patch.supervisorUserId !== undefined;
+      const statusChanged =
+        patch.status !== undefined && patch.status !== existing.status;
+      const titleChanged =
+        (patch.titleUk !== undefined && patch.titleUk !== existing.titleUk) ||
+        (patch.titleEn !== undefined && patch.titleEn !== existing.titleEn);
       const reActivatedFromWithdrawn =
         existing.status === 'withdrawn' &&
         patch.status !== undefined &&
@@ -1585,6 +1670,8 @@ export class CampaignsService {
       const shouldCascadeQuota =
         campaign.status === 'supervisor_selection' &&
         (supervisorChanged || reActivatedFromWithdrawn);
+
+      let cascadeResult: QueueCascadeResult | null = null;
 
       try {
         if (shouldCascadeQuota) {
@@ -1597,7 +1684,7 @@ export class CampaignsService {
               .update(theses)
               .set(patch)
               .where(eq(theses.id, existing.id));
-            await expirePendingForUnavailableSupervisors(
+            cascadeResult = await expirePendingForUnavailableSupervisors(
               tx,
               campaign.id,
               [targetSupervisorId],
@@ -1625,6 +1712,32 @@ export class CampaignsService {
           actorUserId,
         });
       }
+
+      if (this.notificationsService) {
+        if (supervisorChanged && patch.supervisorUserId !== undefined) {
+          await this.notificationsService.notifyThesisAssigned({
+            campaignId: campaign.id,
+            studentUserId: existing.studentUserId,
+            supervisorUserId: patch.supervisorUserId,
+            titleUk: patch.titleUk ?? existing.titleUk,
+            isReassignment: true,
+            previousSupervisorUserId: existing.supervisorUserId,
+          });
+        }
+
+        if (statusChanged || titleChanged) {
+          await this.notificationsService.notifyThesisStatusUpdated({
+            campaignId: campaign.id,
+            studentUserId: existing.studentUserId,
+            prevStatus: existing.status,
+            nextStatus: patch.status ?? existing.status,
+            titleChanged,
+            nextTitleUk: patch.titleUk ?? existing.titleUk,
+          });
+        }
+      }
+
+      await this.dispatchQueueCascadeNotifications(campaign.id, cascadeResult);
     }
 
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
@@ -1674,7 +1787,29 @@ export class CampaignsService {
       existing.studentUserId,
     );
 
+    await this.notificationsService?.notifyThesisUnassigned({
+      campaignId: campaign.id,
+      studentUserId: existing.studentUserId,
+      supervisorUserId: existing.supervisorUserId,
+    });
+
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
+  }
+
+  private async dispatchQueueCascadeNotifications(
+    campaignId: number,
+    cascade: QueueCascadeResult | null,
+  ): Promise<void> {
+    if (!this.notificationsService || !cascade) return;
+    if (cascade.expiredPending.length === 0 && cascade.promoted.length === 0) {
+      return;
+    }
+
+    await this.notificationsService.notifyQueueCascade({
+      campaignId,
+      expired: cascade.expiredPending,
+      promoted: cascade.promoted,
+    });
   }
 
   private async loadCampaignOrThrow(campaignId: number): Promise<CampaignRow> {

@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { ChatMessageItem, ChatRoomType } from '../api/chats';
+import type { SystemNotificationItem } from '../api/notifications';
 
 export interface ChatSocketNewMessagePayload {
     roomId: number;
@@ -31,9 +32,20 @@ export interface ChatSocketPresencePayload {
     isOnline: boolean;
 }
 
+export interface SystemSocketNotificationPayload {
+    notification: SystemNotificationItem;
+    showToast: boolean;
+}
+
+export interface SystemSocketNotificationReadPayload {
+    notificationId: number | null;
+    unreadCount: number;
+}
+
 export interface ChatRealtimeContextValue {
     isConnected: boolean;
     totalUnread: number;
+    systemUnreadCount: number;
     setFocusedRoomId: (roomId: number | null) => void;
     setFocusedRoomAtBottom: (atBottom: boolean) => void;
     sendMessage: (

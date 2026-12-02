@@ -39,6 +39,18 @@ CREATE TYPE chat_email_mode AS ENUM (
     'instant_and_digest',
     'digest_only'
 );
+CREATE TYPE system_notification_type AS ENUM (
+    'supervision_request_received',
+    'supervision_request_accepted',
+    'supervision_request_rejected',
+    'supervision_request_expired',
+    'supervision_request_withdrawn',
+    'thesis_assigned',
+    'thesis_unassigned',
+    'thesis_status_updated',
+    'campaign_student_override',
+    'campaign_supervisor_updated'
+);
 
 CREATE TABLE org_units (
     id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -614,6 +626,7 @@ CREATE TABLE user_notification_preferences (
     email_mode                  chat_email_mode NOT NULL DEFAULT 'instant_and_digest',
     email_instant_delay_minutes SMALLINT NOT NULL DEFAULT 2,
     email_digest_interval_hours SMALLINT NOT NULL DEFAULT 12,
+    system_events_email_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     quiet_hours_enabled         BOOLEAN NOT NULL DEFAULT FALSE,
     quiet_hours_start           SMALLINT NOT NULL DEFAULT 22,
     quiet_hours_end             SMALLINT NOT NULL DEFAULT 8,
@@ -647,6 +660,38 @@ CREATE TABLE push_subscriptions (
 
 CREATE INDEX idx_push_subscriptions_user
     ON push_subscriptions (user_id);
+
+CREATE TABLE system_notifications (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type        system_notification_type NOT NULL,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    action_url  TEXT,
+    campaign_id BIGINT REFERENCES thesis_campaigns(id) ON DELETE SET NULL,
+    is_read     BOOLEAN NOT NULL DEFAULT FALSE,
+    read_at     TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_system_notifications_title_not_blank
+        CHECK (length(btrim(title)) > 0 AND char_length(title) <= 200),
+    CONSTRAINT chk_system_notifications_body_not_blank
+        CHECK (length(btrim(body)) > 0 AND char_length(body) <= 1000),
+    CONSTRAINT chk_system_notifications_action_url_not_blank
+        CHECK (action_url IS NULL OR length(btrim(action_url)) > 0),
+    CONSTRAINT chk_system_notifications_read_consistency
+        CHECK (is_read = TRUE OR read_at IS NULL)
+);
+
+CREATE INDEX idx_system_notifications_user_id_desc
+    ON system_notifications (user_id, id DESC);
+
+CREATE INDEX idx_system_notifications_user_unread
+    ON system_notifications (user_id)
+    WHERE is_read = FALSE;
+
+CREATE INDEX idx_system_notifications_campaign
+    ON system_notifications (campaign_id)
+    WHERE campaign_id IS NOT NULL;
 
 INSERT INTO org_unit_hierarchy_rules (child_type, parent_type) VALUES
     ('university', NULL),

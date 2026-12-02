@@ -16,6 +16,7 @@ import {
   supervisionRequests,
   theses,
 } from '../database/schema.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import {
   acquireCampaignQueueLock,
   expirePendingForUnavailableSupervisors,
@@ -25,6 +26,8 @@ import {
   REASON_STUDENT_ASSIGNED,
   REASON_SUPERVISOR_UNAVAILABLE,
   renumberActiveQueueForStudent,
+  type QueueCascadeResult,
+  type QueuePromotedRequest,
 } from './campaign-requests-queue.helper.js';
 import { mapCampaignPgError } from './campaigns.helpers.js';
 import { CampaignsService } from './campaigns.service.js';
@@ -39,6 +42,7 @@ export class CampaignRequestsService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly campaignsService: CampaignsService,
     @Optional() private readonly chatsService?: ChatsService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   async createRequest(
@@ -100,9 +104,10 @@ export class CampaignRequestsService {
     }
 
     const nowIso = new Date().toISOString();
+    let createdAsPending = false;
 
     try {
-      await this.db.transaction(async (tx) => {
+      createdAsPending = await this.db.transaction(async (tx) => {
         await acquireCampaignQueueLock(tx, campaignId);
 
         const [existingThesis] = await tx
@@ -182,26 +187,38 @@ export class CampaignRequestsService {
             proposedTitleUk: dto.proposedTitleUk ?? null,
             motivationMessage: dto.motivationMessage ?? null,
           });
-        } else {
-          const maxPriority = currentActive.reduce(
-            (max, item) => Math.max(max, item.priority),
-            currentActive.length,
-          );
-          await tx.insert(supervisionRequests).values({
-            campaignId,
-            studentUserId,
-            supervisorUserId: supervisor.userId,
-            status: 'queued',
-            priority: maxPriority + 1,
-            activatedAt: null,
-            proposedTitleUk: dto.proposedTitleUk ?? null,
-            motivationMessage: dto.motivationMessage ?? null,
-          });
+          return true;
         }
+
+        const maxPriority = currentActive.reduce(
+          (max, item) => Math.max(max, item.priority),
+          currentActive.length,
+        );
+        await tx.insert(supervisionRequests).values({
+          campaignId,
+          studentUserId,
+          supervisorUserId: supervisor.userId,
+          status: 'queued',
+          priority: maxPriority + 1,
+          activatedAt: null,
+          proposedTitleUk: dto.proposedTitleUk ?? null,
+          motivationMessage: dto.motivationMessage ?? null,
+        });
+        return false;
       });
     } catch (err) {
       if (err instanceof HttpException) throw err;
       mapCampaignPgError(err);
+    }
+
+    if (createdAsPending && this.notificationsService) {
+      await this.notificationsService.notifySupervisionRequestReceived({
+        campaignId,
+        supervisorUserId: supervisor.userId,
+        studentUserId,
+        proposedTitleUk: dto.proposedTitleUk ?? null,
+        fromQueue: false,
+      });
     }
 
     return this.campaignsService.getWorkspace(
@@ -223,10 +240,14 @@ export class CampaignRequestsService {
     );
 
     const nowIso = new Date().toISOString();
-    let withdrawnSupervisorUserId: number | null = null;
+    let withdrawOutcome: {
+      supervisorUserId: number;
+      wasPending: boolean;
+      promotedNext: QueuePromotedRequest | null;
+    } | null = null;
 
     try {
-      await this.db.transaction(async (tx) => {
+      withdrawOutcome = await this.db.transaction(async (tx) => {
         await acquireCampaignQueueLock(tx, campaignId);
 
         const [existing] = await tx
@@ -271,30 +292,57 @@ export class CampaignRequestsService {
           );
         }
 
-        withdrawnSupervisorUserId = existing.supervisorUserId;
+        const wasPending = existing.status === 'pending';
+        let promotedNext: QueuePromotedRequest | null = null;
 
-        if (existing.status === 'pending') {
-          await promoteNextQueuedRequestForStudent(
+        if (wasPending) {
+          const promotion = await promoteNextQueuedRequestForStudent(
             tx,
             campaignId,
             studentUserId,
             nowIso,
           );
+          promotedNext = promotion.promoted;
         } else {
           await renumberActiveQueueForStudent(tx, campaignId, studentUserId);
         }
+
+        return {
+          supervisorUserId: existing.supervisorUserId,
+          wasPending,
+          promotedNext,
+        };
       });
     } catch (err) {
       if (err instanceof HttpException) throw err;
       mapCampaignPgError(err);
     }
 
-    if (withdrawnSupervisorUserId !== null && this.chatsService) {
+    if (withdrawOutcome !== null && this.chatsService) {
       await this.chatsService.onSupervisionRequestStatusChanged(
         campaignId,
-        withdrawnSupervisorUserId,
+        withdrawOutcome.supervisorUserId,
         studentUserId,
       );
+    }
+
+    if (withdrawOutcome !== null && this.notificationsService) {
+      if (withdrawOutcome.wasPending) {
+        await this.notificationsService.notifySupervisionRequestWithdrawn({
+          campaignId,
+          supervisorUserId: withdrawOutcome.supervisorUserId,
+          studentUserId,
+        });
+      }
+      if (withdrawOutcome.promotedNext !== null) {
+        await this.notificationsService.notifySupervisionRequestReceived({
+          campaignId,
+          supervisorUserId: withdrawOutcome.promotedNext.supervisorUserId,
+          studentUserId: withdrawOutcome.promotedNext.studentUserId,
+          proposedTitleUk: withdrawOutcome.promotedNext.proposedTitleUk,
+          fromQueue: true,
+        });
+      }
     }
 
     return this.campaignsService.getWorkspace(
@@ -423,8 +471,9 @@ export class CampaignRequestsService {
     const nowIso = new Date().toISOString();
 
     if (dto.decision === 'reject') {
+      let promotedNext: QueuePromotedRequest | null = null;
       try {
-        await this.db.transaction(async (tx) => {
+        promotedNext = await this.db.transaction(async (tx) => {
           await acquireCampaignQueueLock(tx, campaignId);
 
           const updated = await tx
@@ -448,12 +497,13 @@ export class CampaignRequestsService {
             );
           }
 
-          await promoteNextQueuedRequestForStudent(
+          const promotion = await promoteNextQueuedRequestForStudent(
             tx,
             campaignId,
             existing.studentUserId,
             nowIso,
           );
+          return promotion.promoted;
         });
       } catch (err) {
         if (err instanceof HttpException) throw err;
@@ -466,6 +516,26 @@ export class CampaignRequestsService {
           supervisorUserId,
           existing.studentUserId,
         );
+      }
+
+      if (this.notificationsService) {
+        await this.notificationsService.notifySupervisionRequestRejected({
+          campaignId,
+          studentUserId: existing.studentUserId,
+          supervisorUserId,
+          comment: dto.comment ?? null,
+          promotedSupervisorUserId: promotedNext?.supervisorUserId ?? null,
+        });
+
+        if (promotedNext !== null) {
+          await this.notificationsService.notifySupervisionRequestReceived({
+            campaignId,
+            supervisorUserId: promotedNext.supervisorUserId,
+            studentUserId: promotedNext.studentUserId,
+            proposedTitleUk: promotedNext.proposedTitleUk,
+            fromQueue: true,
+          });
+        }
       }
 
       return this.campaignsService.getWorkspace(
@@ -481,8 +551,13 @@ export class CampaignRequestsService {
       );
     }
 
+    let cascadeResult: QueueCascadeResult = {
+      expiredPending: [],
+      promoted: [],
+    };
+
     try {
-      await this.db.transaction(async (tx) => {
+      cascadeResult = await this.db.transaction(async (tx) => {
         await acquireCampaignQueueLock(tx, campaignId);
 
         const [existingThesis] = await tx
@@ -573,7 +648,7 @@ export class CampaignRequestsService {
 
         // Якщо цим прийняттям керівник вичерпав свою квоту — скасовуємо решту його
         // pending-заявок від інших студентів та автоматично просуваємо їхні черги.
-        await expirePendingForUnavailableSupervisors(
+        return expirePendingForUnavailableSupervisors(
           tx,
           campaignId,
           [supervisorUserId],
@@ -594,6 +669,26 @@ export class CampaignRequestsService {
         existing.studentUserId,
         supervisorUserId,
       );
+    }
+
+    if (this.notificationsService) {
+      await this.notificationsService.notifySupervisionRequestAccepted({
+        campaignId,
+        studentUserId: existing.studentUserId,
+        supervisorUserId,
+        comment: dto.comment ?? null,
+      });
+
+      if (
+        cascadeResult.expiredPending.length > 0 ||
+        cascadeResult.promoted.length > 0
+      ) {
+        await this.notificationsService.notifyQueueCascade({
+          campaignId,
+          expired: cascadeResult.expiredPending,
+          promoted: cascadeResult.promoted,
+        });
+      }
     }
 
     return this.campaignsService.getWorkspace(

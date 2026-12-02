@@ -16,6 +16,7 @@ import { UsersModule } from './users/users.module.js';
 import { CampaignsModule } from './campaigns/campaigns.module.js';
 import { ReviewCriteriaModule } from './review-criteria/review-criteria.module.js';
 import { ChatsModule } from './chats/chats.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
 
 @Module({
   imports: [
@@ -63,6 +64,7 @@ import { ChatsModule } from './chats/chats.module.js';
     CampaignsModule,
     ReviewCriteriaModule,
     ChatsModule,
+    NotificationsModule,
     MailModule,
   ],
   controllers: [AppController],

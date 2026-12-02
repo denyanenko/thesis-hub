@@ -27,6 +27,7 @@ import {
   chatMessages,
   userNotificationPreferences,
   pushSubscriptions,
+  systemNotifications,
 } from './schema.js';
 
 export const orgUnitsRelations = relations(orgUnits, ({ one, many }) => ({
@@ -121,6 +122,7 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   notificationPreferences: one(userNotificationPreferences),
   refreshTokens: many(refreshTokens),
   pushSubscriptions: many(pushSubscriptions),
+  systemNotifications: many(systemNotifications),
   invitations: many(userInvitations, {
     relationName: 'userInvitations_userId_users_id',
   }),
@@ -221,6 +223,7 @@ export const thesisCampaignsRelations = relations(
     supervisionRequests: many(supervisionRequests),
     selectionSessions: many(campaignSelectionSessions),
     chatRooms: many(chatRooms),
+    systemNotifications: many(systemNotifications),
   }),
 );
 
@@ -426,6 +429,20 @@ export const pushSubscriptionsRelations = relations(
     user: one(users, {
       fields: [pushSubscriptions.userId],
       references: [users.id],
+    }),
+  }),
+);
+
+export const systemNotificationsRelations = relations(
+  systemNotifications,
+  ({ one }) => ({
+    user: one(users, {
+      fields: [systemNotifications.userId],
+      references: [users.id],
+    }),
+    campaign: one(thesisCampaigns, {
+      fields: [systemNotifications.campaignId],
+      references: [thesisCampaigns.id],
     }),
   }),
 );

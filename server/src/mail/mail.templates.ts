@@ -315,3 +315,53 @@ export function chatUnreadDigestTemplate(
     `,
   };
 }
+
+export interface SystemEventEmailTemplateParams {
+  recipientName: string;
+  title: string;
+  body: string;
+  actionLink: string | null;
+  actionLabel?: string;
+  settingsLink: string;
+}
+
+export function systemEventNotificationTemplate(
+  params: SystemEventEmailTemplateParams,
+): MailTemplate {
+  const safeRecipient = escapeHtml(params.recipientName);
+  const safeTitle = escapeHtml(params.title);
+  const safeBody = escapeHtml(params.body);
+  const actionLabel = params.actionLabel ?? 'Перейти до кампанії';
+  const safeActionLabel = escapeHtml(actionLabel);
+
+  const actionTextLines = params.actionLink
+    ? ['', `${actionLabel}: ${params.actionLink}`]
+    : [];
+  const actionHtmlBlock = params.actionLink
+    ? `<p><a href="${params.actionLink}" style="display:inline-block;padding:8px 16px;background:#0d6efd;color:#ffffff;text-decoration:none;border-radius:6px;">${safeActionLabel}</a></p>`
+    : '';
+
+  return {
+    subject: `${params.title} — ${APP_NAME}`,
+    text: [
+      `Вітаємо, ${params.recipientName}!`,
+      '',
+      params.title,
+      params.body,
+      ...actionTextLines,
+      '',
+      `Налаштування сповіщень: ${params.settingsLink}`,
+    ].join('\n'),
+    html: `
+      <p>Вітаємо, <strong>${safeRecipient}</strong>!</p>
+      <h3 style="margin:12px 0 8px;color:#212529;font-size:1.05em;">${safeTitle}</h3>
+      <div style="margin:12px 0;padding:12px 14px;border-left:3px solid #0d6efd;background:#f8f9fa;color:#212529;white-space:pre-line;">
+        ${safeBody}
+      </div>
+      ${actionHtmlBlock}
+      <p style="color:#6c757d;font-size:0.85em;margin-top:16px;">
+        Керувати сповіщеннями про події кампаній можна у <a href="${params.settingsLink}">налаштуваннях профілю</a>.
+      </p>
+    `,
+  };
+}
