@@ -58,6 +58,29 @@ export const thesisStatus = pgEnum('thesis_status', [
     'failed',
     'withdrawn',
 ]);
+export const topicApprovalStatus = pgEnum('topic_approval_status', [
+    'none',
+    'pending',
+    'approved',
+    'rejected',
+]);
+export const deadlineScope = pgEnum('deadline_scope', [
+    'campaign',
+    'group',
+    'supervisor_group',
+    'thesis',
+    'personal',
+]);
+export const deadlineKind = pgEnum('deadline_kind', [
+    'milestone',
+    'topic_approval',
+    'info',
+]);
+export const deadlineSubmissionStatus = pgEnum('deadline_submission_status', [
+    'pending_confirmation',
+    'completed',
+    'revision_requested',
+]);
 export const supervisionRequestStatus = pgEnum('supervision_request_status', [
     'queued',
     'pending',
@@ -88,6 +111,16 @@ export const systemNotificationType = pgEnum('system_notification_type', [
     'thesis_status_updated',
     'campaign_student_override',
     'campaign_supervisor_updated',
+    'campaign_status_changed',
+    'topic_submitted',
+    'topic_approved',
+    'topic_rejected',
+    'deadline_created',
+    'deadline_submitted',
+    'deadline_reviewed',
+    'deadline_reminder',
+    'defense_graded',
+    'supervisor_review_reminder',
 ]);
 
 export const orgUnits = pgTable(
@@ -465,6 +498,7 @@ export const refreshTokens = pgTable(
             'btree',
             table.sessionId.asc().nullsLast().op('uuid_ops'),
         ),
+        index('idx_refresh_tokens_expires_at').on(table.expiresAt),
         foreignKey({
             columns: [table.replacedById],
             foreignColumns: [table.id],
@@ -590,6 +624,9 @@ export const thesisCampaigns = pgTable(
         description: text(),
         defaultSupervisorQuota: smallint('default_supervisor_quota'),
         maxActiveRequests: smallint('max_active_requests').default(3).notNull(),
+        requireEnglishTitle: boolean('require_english_title')
+            .default(true)
+            .notNull(),
         selectionStartsAt: timestamp('selection_starts_at', {
             withTimezone: true,
             mode: 'string',
@@ -786,6 +823,21 @@ export const theses = pgTable(
         status: thesisStatus('status').default('assigned').notNull(),
         titleUk: text('title_uk'),
         titleEn: text('title_en'),
+        topicApprovalStatus: topicApprovalStatus('topic_approval_status')
+            .default('none')
+            .notNull(),
+        proposedTitleUk: text('proposed_title_uk'),
+        proposedTitleEn: text('proposed_title_en'),
+        topicStudentComment: text('topic_student_comment'),
+        topicReviewComment: text('topic_review_comment'),
+        topicSubmittedAt: timestamp('topic_submitted_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        topicApprovedAt: timestamp('topic_approved_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
         defenseGrade: smallint('defense_grade'),
         deadlinesMetPercent: smallint('deadlines_met_percent'),
         assignedAt: timestamp('assigned_at', {
@@ -843,6 +895,22 @@ export const theses = pgTable(
         check(
             'chk_theses_title_en_not_blank',
             sql`title_en IS NULL OR length(btrim(title_en)) > 0`,
+        ),
+        check(
+            'chk_theses_proposed_title_uk_not_blank',
+            sql`proposed_title_uk IS NULL OR length(btrim(proposed_title_uk)) > 0`,
+        ),
+        check(
+            'chk_theses_proposed_title_en_not_blank',
+            sql`proposed_title_en IS NULL OR length(btrim(proposed_title_en)) > 0`,
+        ),
+        check(
+            'chk_theses_topic_student_comment_not_blank',
+            sql`topic_student_comment IS NULL OR length(btrim(topic_student_comment)) > 0`,
+        ),
+        check(
+            'chk_theses_topic_review_comment_not_blank',
+            sql`topic_review_comment IS NULL OR length(btrim(topic_review_comment)) > 0`,
         ),
         check(
             'chk_theses_defended_at_consistency',
@@ -1429,6 +1497,7 @@ export const systemNotifications = pgTable(
         index('idx_system_notifications_campaign')
             .on(table.campaignId)
             .where(sql`campaign_id IS NOT NULL`),
+        index('idx_system_notifications_created_at').on(table.createdAt),
         check(
             'chk_system_notifications_title_not_blank',
             sql`length(btrim(title)) > 0 AND char_length(title) <= 200`,
@@ -1444,6 +1513,229 @@ export const systemNotifications = pgTable(
         check(
             'chk_system_notifications_read_consistency',
             sql`is_read = true OR read_at IS NULL`,
+        ),
+    ],
+);
+
+export const deadlines = pgTable(
+    'deadlines',
+    {
+        id: bigint({ mode: 'number' })
+            .primaryKey()
+            .generatedAlwaysAsIdentity({ name: 'deadlines_id_seq' }),
+        scope: deadlineScope('scope').notNull(),
+        kind: deadlineKind('kind').default('milestone').notNull(),
+        campaignId: bigint('campaign_id', { mode: 'number' }),
+        groupId: bigint('group_id', { mode: 'number' }),
+        supervisorUserId: bigint('supervisor_user_id', { mode: 'number' }),
+        thesisId: bigint('thesis_id', { mode: 'number' }),
+        ownerUserId: bigint('owner_user_id', { mode: 'number' }),
+        createdByUserId: bigint('created_by_user_id', { mode: 'number' }).notNull(),
+        title: text().notNull(),
+        description: text(),
+        startAt: timestamp('start_at', { withTimezone: true, mode: 'string' }),
+        dueAt: timestamp('due_at', { withTimezone: true, mode: 'string' }).notNull(),
+        countsForStats: boolean('counts_for_stats').default(true).notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.campaignId],
+            foreignColumns: [thesisCampaigns.id],
+            name: 'deadlines_campaign_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.groupId],
+            foreignColumns: [groups.id],
+            name: 'deadlines_group_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.supervisorUserId],
+            foreignColumns: [supervisors.userId],
+            name: 'deadlines_supervisor_user_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.thesisId],
+            foreignColumns: [theses.id],
+            name: 'deadlines_thesis_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.ownerUserId],
+            foreignColumns: [users.id],
+            name: 'deadlines_owner_user_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.createdByUserId],
+            foreignColumns: [users.id],
+            name: 'deadlines_created_by_user_id_fkey',
+        }).onDelete('restrict'),
+        index('idx_deadlines_campaign_due')
+            .on(table.campaignId, table.dueAt)
+            .where(sql`campaign_id IS NOT NULL`),
+        index('idx_deadlines_group')
+            .on(table.groupId)
+            .where(sql`group_id IS NOT NULL`),
+        index('idx_deadlines_supervisor')
+            .on(table.supervisorUserId, table.dueAt)
+            .where(sql`supervisor_user_id IS NOT NULL`),
+        index('idx_deadlines_thesis')
+            .on(table.thesisId)
+            .where(sql`thesis_id IS NOT NULL`),
+        index('idx_deadlines_owner')
+            .on(table.ownerUserId, table.dueAt)
+            .where(sql`owner_user_id IS NOT NULL`),
+        index('idx_deadlines_due_at').on(table.dueAt),
+        uniqueIndex('uq_deadlines_campaign_topic_approval')
+            .on(table.campaignId)
+            .where(sql`scope = 'campaign' AND kind = 'topic_approval'`),
+        uniqueIndex('uq_deadlines_group_topic_approval')
+            .on(table.campaignId, table.groupId)
+            .where(sql`scope = 'group' AND kind = 'topic_approval'`),
+        check(
+            'chk_deadlines_title_not_blank',
+            sql`length(btrim(title)) > 0 AND char_length(title) <= 200`,
+        ),
+        check(
+            'chk_deadlines_description_not_blank',
+            sql`description IS NULL OR (length(btrim(description)) > 0 AND char_length(description) <= 2000)`,
+        ),
+        check(
+            'chk_deadlines_dates_order',
+            sql`start_at IS NULL OR due_at >= start_at`,
+        ),
+        check(
+            'chk_deadlines_info_no_stats',
+            sql`kind <> 'info' OR counts_for_stats = false`,
+        ),
+    ],
+);
+
+export const deadlineSubmissions = pgTable(
+    'deadline_submissions',
+    {
+        id: bigint({ mode: 'number' })
+            .primaryKey()
+            .generatedAlwaysAsIdentity({ name: 'deadline_submissions_id_seq' }),
+        deadlineId: bigint('deadline_id', { mode: 'number' }).notNull(),
+        thesisId: bigint('thesis_id', { mode: 'number' }),
+        userId: bigint('user_id', { mode: 'number' }).notNull(),
+        status: deadlineSubmissionStatus('status').notNull(),
+        studentComment: text('student_comment'),
+        reviewerComment: text('reviewer_comment'),
+        submittedAt: timestamp('submitted_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        completedAt: timestamp('completed_at', {
+            withTimezone: true,
+            mode: 'string',
+        }),
+        reviewedByUserId: bigint('reviewed_by_user_id', { mode: 'number' }),
+        metDeadline: boolean('met_deadline'),
+        createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+        updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.deadlineId],
+            foreignColumns: [deadlines.id],
+            name: 'deadline_submissions_deadline_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.thesisId],
+            foreignColumns: [theses.id],
+            name: 'deadline_submissions_thesis_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.userId],
+            foreignColumns: [users.id],
+            name: 'deadline_submissions_user_id_fkey',
+        }).onDelete('restrict'),
+        foreignKey({
+            columns: [table.reviewedByUserId],
+            foreignColumns: [users.id],
+            name: 'deadline_submissions_reviewed_by_user_id_fkey',
+        }).onDelete('restrict'),
+        unique('deadline_submissions_deadline_id_user_id_key').on(
+            table.deadlineId,
+            table.userId,
+        ),
+        index('idx_deadline_submissions_thesis')
+            .on(table.thesisId)
+            .where(sql`thesis_id IS NOT NULL`),
+        index('idx_deadline_submissions_user').on(table.userId),
+        index('idx_deadline_submissions_deadline_status').on(
+            table.deadlineId,
+            table.status,
+        ),
+        check(
+            'chk_deadline_submissions_student_comment_not_blank',
+            sql`student_comment IS NULL OR (length(btrim(student_comment)) > 0 AND char_length(student_comment) <= 1000)`,
+        ),
+        check(
+            'chk_deadline_submissions_reviewer_comment_not_blank',
+            sql`reviewer_comment IS NULL OR (length(btrim(reviewer_comment)) > 0 AND char_length(reviewer_comment) <= 1000)`,
+        ),
+        check(
+            'chk_deadline_submissions_completed_consistency',
+            sql`(status = 'completed' AND completed_at IS NOT NULL AND met_deadline IS NOT NULL) OR (status <> 'completed' AND completed_at IS NULL)`,
+        ),
+    ],
+);
+
+export const deadlineReminderLogs = pgTable(
+    'deadline_reminder_logs',
+    {
+        id: bigint({ mode: 'number' })
+            .primaryKey()
+            .generatedAlwaysAsIdentity({ name: 'deadline_reminder_logs_id_seq' }),
+        deadlineId: bigint('deadline_id', { mode: 'number' }),
+        campaignId: bigint('campaign_id', { mode: 'number' }),
+        userId: bigint('user_id', { mode: 'number' }).notNull(),
+        reminderKey: text('reminder_key').notNull(),
+        sentAt: timestamp('sent_at', { withTimezone: true, mode: 'string' })
+            .defaultNow()
+            .notNull(),
+    },
+    (table) => [
+        foreignKey({
+            columns: [table.deadlineId],
+            foreignColumns: [deadlines.id],
+            name: 'deadline_reminder_logs_deadline_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.campaignId],
+            foreignColumns: [thesisCampaigns.id],
+            name: 'deadline_reminder_logs_campaign_id_fkey',
+        }).onDelete('cascade'),
+        foreignKey({
+            columns: [table.userId],
+            foreignColumns: [users.id],
+            name: 'deadline_reminder_logs_user_id_fkey',
+        }).onDelete('cascade'),
+        uniqueIndex('uq_deadline_reminder_logs_deadline')
+            .on(table.deadlineId, table.userId, table.reminderKey)
+            .where(sql`deadline_id IS NOT NULL`),
+        uniqueIndex('uq_deadline_reminder_logs_campaign')
+            .on(table.campaignId, table.userId, table.reminderKey)
+            .where(sql`deadline_id IS NULL AND campaign_id IS NOT NULL`),
+        index('idx_deadline_reminder_logs_sent_at').on(table.sentAt),
+        check(
+            'chk_deadline_reminder_logs_key_not_blank',
+            sql`length(btrim(reminder_key)) > 0`,
+        ),
+        check(
+            'chk_deadline_reminder_logs_target',
+            sql`deadline_id IS NOT NULL OR campaign_id IS NOT NULL`,
         ),
     ],
 );

@@ -28,6 +28,9 @@ import {
   userNotificationPreferences,
   pushSubscriptions,
   systemNotifications,
+  deadlines,
+  deadlineSubmissions,
+  deadlineReminderLogs,
 } from './schema.js';
 
 export const orgUnitsRelations = relations(orgUnits, ({ one, many }) => ({
@@ -97,6 +100,7 @@ export const groupsRelations = relations(groups, ({ one, many }) => ({
   students: many(students),
   campaignGroups: many(campaignGroups),
   theses: many(theses),
+  deadlines: many(deadlines),
 }));
 
 export const studentsRelations = relations(students, ({ one, many }) => ({
@@ -132,6 +136,19 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   createdCampaigns: many(thesisCampaigns),
   chatParticipations: many(chatParticipants),
   chatMessages: many(chatMessages),
+  personalDeadlines: many(deadlines, {
+    relationName: 'deadlines_ownerUserId_users_id',
+  }),
+  createdDeadlines: many(deadlines, {
+    relationName: 'deadlines_createdByUserId_users_id',
+  }),
+  deadlineSubmissions: many(deadlineSubmissions, {
+    relationName: 'deadlineSubmissions_userId_users_id',
+  }),
+  reviewedDeadlineSubmissions: many(deadlineSubmissions, {
+    relationName: 'deadlineSubmissions_reviewedByUserId_users_id',
+  }),
+  deadlineReminderLogs: many(deadlineReminderLogs),
 }));
 
 export const supervisorsRelations = relations(supervisors, ({ one, many }) => ({
@@ -148,6 +165,7 @@ export const supervisorsRelations = relations(supervisors, ({ one, many }) => ({
   supervisionRequests: many(supervisionRequests),
   reviews: many(supervisorReviews),
   chatRooms: many(chatRooms),
+  deadlines: many(deadlines),
 }));
 
 export const adminsRelations = relations(admins, ({ one }) => ({
@@ -224,6 +242,8 @@ export const thesisCampaignsRelations = relations(
     selectionSessions: many(campaignSelectionSessions),
     chatRooms: many(chatRooms),
     systemNotifications: many(systemNotifications),
+    deadlines: many(deadlines),
+    deadlineReminderLogs: many(deadlineReminderLogs),
   }),
 );
 
@@ -269,7 +289,7 @@ export const campaignSupervisorsRelations = relations(
   }),
 );
 
-export const thesesRelations = relations(theses, ({ one }) => ({
+export const thesesRelations = relations(theses, ({ one, many }) => ({
   campaign: one(thesisCampaigns, {
     fields: [theses.campaignId],
     references: [thesisCampaigns.id],
@@ -290,6 +310,8 @@ export const thesesRelations = relations(theses, ({ one }) => ({
     fields: [theses.id],
     references: [thesisReviewSubmissions.thesisId],
   }),
+  deadlines: many(deadlines),
+  deadlineSubmissions: many(deadlineSubmissions),
 }));
 
 export const supervisionRequestsRelations = relations(
@@ -443,6 +465,79 @@ export const systemNotificationsRelations = relations(
     campaign: one(thesisCampaigns, {
       fields: [systemNotifications.campaignId],
       references: [thesisCampaigns.id],
+    }),
+  }),
+);
+
+export const deadlinesRelations = relations(deadlines, ({ one, many }) => ({
+  campaign: one(thesisCampaigns, {
+    fields: [deadlines.campaignId],
+    references: [thesisCampaigns.id],
+  }),
+  group: one(groups, {
+    fields: [deadlines.groupId],
+    references: [groups.id],
+  }),
+  supervisor: one(supervisors, {
+    fields: [deadlines.supervisorUserId],
+    references: [supervisors.userId],
+  }),
+  thesis: one(theses, {
+    fields: [deadlines.thesisId],
+    references: [theses.id],
+  }),
+  owner: one(users, {
+    fields: [deadlines.ownerUserId],
+    references: [users.id],
+    relationName: 'deadlines_ownerUserId_users_id',
+  }),
+  createdBy: one(users, {
+    fields: [deadlines.createdByUserId],
+    references: [users.id],
+    relationName: 'deadlines_createdByUserId_users_id',
+  }),
+  submissions: many(deadlineSubmissions),
+  reminderLogs: many(deadlineReminderLogs),
+}));
+
+export const deadlineSubmissionsRelations = relations(
+  deadlineSubmissions,
+  ({ one }) => ({
+    deadline: one(deadlines, {
+      fields: [deadlineSubmissions.deadlineId],
+      references: [deadlines.id],
+    }),
+    thesis: one(theses, {
+      fields: [deadlineSubmissions.thesisId],
+      references: [theses.id],
+    }),
+    user: one(users, {
+      fields: [deadlineSubmissions.userId],
+      references: [users.id],
+      relationName: 'deadlineSubmissions_userId_users_id',
+    }),
+    reviewedBy: one(users, {
+      fields: [deadlineSubmissions.reviewedByUserId],
+      references: [users.id],
+      relationName: 'deadlineSubmissions_reviewedByUserId_users_id',
+    }),
+  }),
+);
+
+export const deadlineReminderLogsRelations = relations(
+  deadlineReminderLogs,
+  ({ one }) => ({
+    deadline: one(deadlines, {
+      fields: [deadlineReminderLogs.deadlineId],
+      references: [deadlines.id],
+    }),
+    campaign: one(thesisCampaigns, {
+      fields: [deadlineReminderLogs.campaignId],
+      references: [thesisCampaigns.id],
+    }),
+    user: one(users, {
+      fields: [deadlineReminderLogs.userId],
+      references: [users.id],
     }),
   }),
 );
