@@ -51,6 +51,13 @@ const NAV_ITEMS: NavEntry[] = [
     },
     {
         kind: 'link',
+        to: '/calendar',
+        label: 'Календар',
+        icon: 'bi-calendar3',
+        roles: ['admin', 'supervisor', 'student'],
+    },
+    {
+        kind: 'link',
         to: '/chats',
         label: 'Чати',
         icon: 'bi-chat-dots',
@@ -124,7 +131,7 @@ export default function Header() {
                     as={Link}
                     to="/"
                     onClick={closeMenu}
-                    className="d-flex align-items-center me-lg-4"
+                    className="d-flex align-items-center me-2 me-lg-4 header-brand"
                     aria-label={`${APP_NAME} — на головну`}
                     title="На головну"
                 >
@@ -132,11 +139,11 @@ export default function Header() {
                         src={logo}
                         alt={APP_NAME}
                         height="35"
-                        className="d-inline-block align-top"
+                        className="d-inline-block align-top header-brand-logo"
                     />
                 </Navbar.Brand>
 
-                <div className="d-flex align-items-center gap-2 order-lg-2">
+                <div className="d-flex align-items-center gap-1 gap-sm-2 order-lg-2 ms-auto header-actions">
                     {loading ? null : user ? (
                         <>
                             <NotificationBell onNavigate={closeMenu} />
@@ -178,7 +185,7 @@ export default function Header() {
                     )}
 
                     {visibleItems.length > 0 && (
-                        <Navbar.Toggle aria-controls="main-nav" className="ms-1" />
+                        <Navbar.Toggle aria-controls="main-nav" className="ms-sm-1" />
                     )}
                 </div>
 

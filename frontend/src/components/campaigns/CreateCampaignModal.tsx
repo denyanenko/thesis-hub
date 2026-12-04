@@ -67,6 +67,7 @@ export default function CreateCampaignModal({
     const [description, setDescription] = useState('');
     const [defaultQuotaStr, setDefaultQuotaStr] = useState('5');
     const [maxActiveRequestsStr, setMaxActiveRequestsStr] = useState('3');
+    const [requireEnglishTitle, setRequireEnglishTitle] = useState(true);
     const [selectionStart, setSelectionStart] = useState('');
     const [selectionEnd, setSelectionEnd] = useState('');
     const [defenseStart, setDefenseStart] = useState('');
@@ -282,6 +283,7 @@ export default function CreateCampaignModal({
         setDescription('');
         setDefaultQuotaStr('5');
         setMaxActiveRequestsStr('3');
+        setRequireEnglishTitle(true);
         setSelectionStart('');
         setSelectionEnd('');
         setDefenseStart('');
@@ -396,6 +398,7 @@ export default function CreateCampaignModal({
             description: description.trim() || null,
             defaultSupervisorQuota: parsedQuota,
             maxActiveRequests: parsedMaxReq,
+            requireEnglishTitle,
             selectionStartsAt: fromDateInputValue(selectionStart, 'start'),
             selectionEndsAt: fromDateInputValue(selectionEnd, 'end'),
             defenseStartsAt: fromDateInputValue(defenseStart, 'start'),
@@ -938,6 +941,18 @@ export default function CreateCampaignModal({
                                             розгляді у керівника + решта в резерві.
                                         </Form.Text>
                                     </Form.Group>
+                                </Col>
+
+                                <Col md={12}>
+                                    <Form.Check
+                                        type="switch"
+                                        id="campaign-require-en-title"
+                                        label="Вимагати переклад теми англійською мовою під час подання теми на затвердження"
+                                        checked={requireEnglishTitle}
+                                        onChange={(e) =>
+                                            setRequireEnglishTitle(e.target.checked)
+                                        }
+                                    />
                                 </Col>
 
                                 <Col sm={6} md={3}>

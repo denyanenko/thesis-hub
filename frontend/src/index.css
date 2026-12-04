@@ -2,6 +2,10 @@ html {
     scrollbar-gutter: stable;
 }
 
+.min-w-0 {
+    min-width: 0 !important;
+}
+
 .auth-card {
     max-width: 480px;
 }
@@ -360,6 +364,27 @@ html {
 }
 
 /* Верхня навігація (Header) */
+.header-brand-logo {
+    height: 35px;
+    width: auto;
+}
+
+@media (max-width: 575.98px) {
+    .header-brand-logo {
+        height: 27px;
+    }
+
+    .header-actions .btn,
+    .header-actions .navbar-toggler {
+        padding: 0.3rem 0.5rem;
+    }
+
+    .header-actions .navbar-toggler-icon {
+        width: 1.25em;
+        height: 1.25em;
+    }
+}
+
 .header-nav-link,
 .header-nav-dropdown > .nav-link {
     border-radius: var(--bs-border-radius);
@@ -841,6 +866,44 @@ html {
     line-height: 1.42;
 }
 
+.chat-message-link {
+    overflow-wrap: anywhere;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    transition:
+        opacity 0.12s ease,
+        color 0.12s ease;
+}
+
+.chat-bubble-own .chat-message-link {
+    color: #fff;
+    text-decoration-color: rgba(255, 255, 255, 0.72);
+}
+
+.chat-bubble-own .chat-message-link:hover,
+.chat-bubble-own .chat-message-link:focus-visible {
+    color: #fff;
+    opacity: 0.9;
+    text-decoration-color: #fff;
+}
+
+.chat-bubble-own .chat-message-link:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.85);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+
+.chat-bubble-peer .chat-message-link {
+    color: var(--bs-link-color);
+    text-decoration-color: rgba(var(--bs-link-color-rgb), 0.55);
+}
+
+.chat-bubble-peer .chat-message-link:hover,
+.chat-bubble-peer .chat-message-link:focus-visible {
+    color: var(--bs-link-hover-color);
+    text-decoration-color: currentColor;
+}
+
 .chat-bubble-meta {
     font-size: 0.7rem;
     line-height: 1;
@@ -885,6 +948,22 @@ html {
 .notification-bell-menu {
     width: min(390px, calc(100vw - 1.5rem));
     overflow: hidden;
+}
+
+@media (max-width: 767.98px) {
+    .notification-bell-dropdown {
+        position: static;
+    }
+
+    .notification-bell-dropdown .notification-bell-menu {
+        left: 0.75rem !important;
+        right: 0.75rem !important;
+        width: auto;
+        max-width: 390px;
+        margin-left: auto;
+        margin-right: 0;
+        margin-top: 0.25rem;
+    }
 }
 
 .notification-bell-list {
@@ -934,4 +1013,336 @@ html {
 
 .notification-mark-btn {
     font-size: 0.75rem;
+}
+
+/* Календар і система дедлайнів */
+.deadline-badge-supervisor {
+    background-color: #6f42c1 !important;
+    color: #fff !important;
+}
+
+.deadline-description {
+    white-space: pre-line;
+    overflow-wrap: break-word;
+}
+
+.deadline-list-card {
+    border-left-width: 4px !important;
+    transition: box-shadow 0.14s ease;
+}
+
+.deadline-list-card:hover {
+    box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.06);
+}
+
+.deadline-list-card.is-system {
+    border-left-color: #212529 !important;
+}
+
+.deadline-list-card.is-campaign {
+    border-left-color: var(--bs-primary) !important;
+}
+
+.deadline-list-card.is-group {
+    border-left-color: var(--bs-info) !important;
+}
+
+.deadline-list-card.is-supervisor {
+    border-left-color: #6f42c1 !important;
+}
+
+.deadline-list-card.is-thesis {
+    border-left-color: var(--bs-warning) !important;
+}
+
+.deadline-list-card.is-personal {
+    border-left-color: var(--bs-secondary) !important;
+}
+
+.calendar-weekdays-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.25rem;
+}
+
+.calendar-weekday-label {
+    text-align: center;
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.25rem 0;
+    text-transform: uppercase;
+}
+
+.calendar-days-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.25rem;
+}
+
+.calendar-day-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-height: 98px;
+    padding: 0.35rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-sm);
+    background-color: #fff;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    transition:
+        border-color 0.12s ease,
+        background-color 0.12s ease,
+        box-shadow 0.12s ease;
+}
+
+.calendar-day-cell:hover {
+    background-color: var(--bs-tertiary-bg);
+}
+
+.calendar-day-cell.is-outside {
+    background-color: var(--bs-tertiary-bg);
+    color: var(--bs-secondary-color);
+    opacity: 0.7;
+}
+
+.calendar-day-cell.is-today {
+    border-color: rgba(var(--bs-primary-rgb), 0.55);
+}
+
+.calendar-day-cell.is-selected {
+    border-color: var(--bs-primary);
+    box-shadow: 0 0 0 2px rgba(var(--bs-primary-rgb), 0.22);
+    background-color: rgba(var(--bs-primary-rgb), 0.04);
+}
+
+.calendar-day-number {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.55rem;
+    height: 1.55rem;
+    border-radius: 50%;
+    font-size: 0.82rem;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.calendar-day-count {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--bs-primary);
+}
+
+.calendar-period-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-bottom: 0.2rem;
+}
+
+.calendar-period-bar {
+    display: block;
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    opacity: 0.76;
+    transition:
+        opacity 0.12s ease,
+        transform 0.12s ease;
+}
+
+.calendar-day-cell:hover .calendar-period-bar {
+    opacity: 0.95;
+}
+
+.calendar-period-bar.is-system {
+    background-color: #212529;
+}
+
+.calendar-period-bar.is-campaign {
+    background-color: var(--bs-primary);
+}
+
+.calendar-period-bar.is-group {
+    background-color: var(--bs-info);
+}
+
+.calendar-period-bar.is-supervisor {
+    background-color: #6f42c1;
+}
+
+.calendar-period-bar.is-thesis {
+    background-color: var(--bs-warning);
+}
+
+.calendar-period-bar.is-personal {
+    background-color: var(--bs-secondary);
+}
+
+.calendar-period-bar.is-done {
+    opacity: 0.3;
+}
+
+.calendar-period-bar.is-overdue {
+    box-shadow: inset 3px 0 0 var(--bs-danger);
+}
+
+.calendar-period-more {
+    font-size: 0.65rem;
+    line-height: 1.1;
+    color: var(--bs-secondary-color);
+    font-weight: 500;
+}
+
+.calendar-event-pill {
+    display: flex;
+    align-items: center;
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    line-height: 1.25;
+    font-weight: 500;
+    min-width: 0;
+}
+
+.calendar-event-pill.is-period-start {
+    border-top-right-radius: 2px;
+    border-bottom-right-radius: 2px;
+}
+
+.calendar-event-pill.is-period-end {
+    border-top-left-radius: 2px;
+    border-bottom-left-radius: 2px;
+}
+
+.calendar-event-pill.is-system {
+    background-color: #212529;
+    color: #fff;
+}
+
+.calendar-event-pill.is-campaign {
+    background-color: var(--bs-primary-bg-subtle);
+    color: var(--bs-primary-text-emphasis);
+}
+
+.calendar-event-pill.is-group {
+    background-color: var(--bs-info-bg-subtle);
+    color: var(--bs-info-text-emphasis);
+}
+
+.calendar-event-pill.is-supervisor {
+    background-color: rgba(111, 66, 193, 0.15);
+    color: #5227a1;
+}
+
+.calendar-event-pill.is-thesis {
+    background-color: var(--bs-warning-bg-subtle);
+    color: var(--bs-warning-text-emphasis);
+}
+
+.calendar-event-pill.is-personal {
+    background-color: var(--bs-secondary-bg);
+    color: var(--bs-secondary-color);
+}
+
+.calendar-event-pill.is-done {
+    opacity: 0.6;
+    text-decoration: line-through;
+}
+
+.calendar-event-pill.is-overdue {
+    box-shadow: inset 3px 0 0 var(--bs-danger);
+}
+
+.calendar-more-label {
+    font-size: 0.7rem;
+    color: var(--bs-secondary-color);
+    padding-left: 0.25rem;
+    font-weight: 500;
+}
+
+.calendar-legend-dot,
+.calendar-event-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+}
+
+.calendar-event-dot.is-period-middle {
+    width: 14px;
+    height: 4px;
+    border-radius: 999px;
+    opacity: 0.75;
+}
+
+.calendar-legend-bar {
+    display: inline-block;
+    width: 18px;
+    height: 5px;
+    border-radius: 999px;
+    background-color: var(--bs-primary);
+    opacity: 0.8;
+}
+
+.calendar-legend-dot.is-system,
+.calendar-event-dot.is-system {
+    background-color: #212529;
+}
+
+.calendar-legend-dot.is-campaign,
+.calendar-event-dot.is-campaign {
+    background-color: var(--bs-primary);
+}
+
+.calendar-legend-dot.is-group,
+.calendar-event-dot.is-group {
+    background-color: var(--bs-info);
+}
+
+.calendar-legend-dot.is-supervisor,
+.calendar-event-dot.is-supervisor {
+    background-color: #6f42c1;
+}
+
+.calendar-legend-dot.is-thesis,
+.calendar-event-dot.is-thesis {
+    background-color: var(--bs-warning);
+}
+
+.calendar-legend-dot.is-personal,
+.calendar-event-dot.is-personal {
+    background-color: var(--bs-secondary);
+}
+
+.calendar-day-section-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--bs-secondary-color);
+}
+
+@media (min-width: 992px) {
+    .calendar-side-panel {
+        position: sticky;
+        top: 4.75rem;
+        max-height: calc(100vh - 6rem);
+        overflow-y: auto;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .calendar-day-cell {
+        min-height: 54px;
+        padding: 0.25rem;
+    }
+
+    .calendar-day-number {
+        width: 1.35rem;
+        height: 1.35rem;
+        font-size: 0.76rem;
+    }
 }

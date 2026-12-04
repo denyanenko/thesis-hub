@@ -36,6 +36,7 @@ import {
     DEGREE_LEVEL_LABELS,
     formatFullName,
     fromDateInputValue,
+    getDefenseGradeScale,
     THESIS_STATUS_META,
     toDateInputValue,
 } from './campaignLabels';
@@ -84,6 +85,9 @@ export function EditCampaignModal({
     );
     const [maxActiveRequests, setMaxActiveRequests] = useState(
         String(campaign.maxActiveRequests),
+    );
+    const [requireEnglishTitle, setRequireEnglishTitle] = useState(
+        campaign.requireEnglishTitle,
     );
     const [selectionStart, setSelectionStart] = useState(
         toDateInputValue(campaign.selectionStartsAt),
@@ -144,6 +148,7 @@ export function EditCampaignModal({
                 description: description.trim() ? description.trim() : null,
                 defaultSupervisorQuota: parsedQuota,
                 maxActiveRequests: parsedMaxReq,
+                requireEnglishTitle,
                 selectionStartsAt: fromDateInputValue(selectionStart, 'start'),
                 selectionEndsAt: fromDateInputValue(selectionEnd, 'end'),
                 defenseStartsAt: fromDateInputValue(defenseStart, 'start'),
@@ -240,6 +245,15 @@ export function EditCampaignModal({
                             </Form.Group>
                         </Col>
                     </Row>
+
+                    <Form.Check
+                        type="switch"
+                        id="edit-campaign-require-en-title"
+                        className="mb-3"
+                        label="Вимагати переклад теми англійською мовою під час подання теми"
+                        checked={requireEnglishTitle}
+                        onChange={(e) => setRequireEnglishTitle(e.target.checked)}
+                    />
 
                     <Row className="g-3">
                         <Col sm={6}>
@@ -1197,6 +1211,14 @@ interface AssignOrEditThesisModalProps {
     onUpdated: (next: CampaignWorkspaceResponse) => void;
 }
 
+function getTodayDateString(): string {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+}
+
 export function AssignOrEditThesisModal({
     campaignId,
     participant,
@@ -1258,6 +1280,14 @@ export function AssignOrEditThesisModal({
               : '',
     );
     const [status, setStatus] = useState<ThesisStatus>(existing?.status ?? 'assigned');
+    const [defenseGradeText, setDefenseGradeText] = useState<string>(
+        existing?.defenseGrade !== null && existing?.defenseGrade !== undefined
+            ? String(existing.defenseGrade)
+            : '',
+    );
+    const [defendedDate, setDefendedDate] = useState<string>(
+        toDateInputValue(existing?.defendedAt ?? null),
+    );
     const [titleUk, setTitleUk] = useState(existing?.titleUk ?? '');
     const [titleEn, setTitleEn] = useState(existing?.titleEn ?? '');
     const [ignoreQuota, setIgnoreQuota] = useState(false);
@@ -1273,12 +1303,45 @@ export function AssignOrEditThesisModal({
         selectedSupervisor.remainingSlots <= 0 &&
         (!existing || existing.supervisor.userId !== selectedSupervisor.userId);
 
+    const parsedGrade = useMemo(() => {
+        const trimmed = defenseGradeText.trim();
+        if (!trimmed) return { valid: true, value: null as number | null };
+        if (!/^\d+$/.test(trimmed)) return { valid: false, value: null as number | null };
+        const num = Number(trimmed);
+        if (!Number.isInteger(num) || num < 0 || num > 100) {
+            return { valid: false, value: null as number | null };
+        }
+        return { valid: true, value: num };
+    }, [defenseGradeText]);
+
+    const gradeScale =
+        parsedGrade.valid && parsedGrade.value !== null
+            ? getDefenseGradeScale(parsedGrade.value)
+            : null;
+
+    const handleStatusChange = (nextStatus: ThesisStatus) => {
+        setStatus(nextStatus);
+        if (nextStatus === 'defended') {
+            if (!defendedDate) {
+                setDefendedDate(getTodayDateString());
+            }
+        } else {
+            setDefenseGradeText('');
+            setDefendedDate('');
+        }
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setError(null);
         const supId = Number(supervisorUserId);
         if (!Number.isInteger(supId) || supId <= 0) {
             setError('Оберіть наукового керівника.');
+            return;
+        }
+
+        if (isEdit && status === 'defended' && !parsedGrade.valid) {
+            setError('Оцінка захисту має бути цілим числом від 0 до 100.');
             return;
         }
 
@@ -1290,6 +1353,11 @@ export function AssignOrEditThesisModal({
                       status,
                       titleUk: titleUk.trim() ? titleUk.trim() : null,
                       titleEn: titleEn.trim() ? titleEn.trim() : null,
+                      defenseGrade: status === 'defended' ? parsedGrade.value : null,
+                      defendedAt:
+                          status === 'defended' && defendedDate.trim()
+                              ? `${defendedDate.trim()}T12:00:00.000Z`
+                              : null,
                       ignoreQuota,
                   })
                 : await assignCampaignThesis(campaignId, {
@@ -1389,7 +1457,9 @@ export function AssignOrEditThesisModal({
                             <Form.Label>Статус роботи</Form.Label>
                             <Form.Select
                                 value={status}
-                                onChange={(e) => setStatus(e.target.value as ThesisStatus)}
+                                onChange={(e) =>
+                                    handleStatusChange(e.target.value as ThesisStatus)
+                                }
                             >
                                 {THESIS_STATUS_OPTIONS.map((st) => (
                                     <option key={st} value={st}>
@@ -1398,6 +1468,60 @@ export function AssignOrEditThesisModal({
                                 ))}
                             </Form.Select>
                         </Form.Group>
+                    )}
+
+                    {isEdit && status === 'defended' && (
+                        <Row className="g-3 mb-3">
+                            <Col sm={6}>
+                                <Form.Group>
+                                    <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                        <Form.Label
+                                            htmlFor="edit-thesis-defense-grade"
+                                            className="mb-0"
+                                        >
+                                            Оцінка захисту (0–100)
+                                        </Form.Label>
+                                        {gradeScale && (
+                                            <Badge bg={gradeScale.badgeBg}>
+                                                {gradeScale.ects} · {gradeScale.national}
+                                            </Badge>
+                                        )}
+                                    </div>
+                                    <Form.Control
+                                        id="edit-thesis-defense-grade"
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={defenseGradeText}
+                                        onChange={(e) =>
+                                            setDefenseGradeText(
+                                                e.target.value.replace(/[^\d]/g, '').slice(0, 3),
+                                            )
+                                        }
+                                        placeholder="Напр.: 95"
+                                        isInvalid={!parsedGrade.valid}
+                                        disabled={saving}
+                                    />
+                                    <Form.Text className="text-muted">
+                                        Після виставлення оцінки студенту автоматично відкриється
+                                        анонімне опитування про наукового керівника.
+                                    </Form.Text>
+                                </Form.Group>
+                            </Col>
+                            <Col sm={6}>
+                                <Form.Group>
+                                    <Form.Label htmlFor="edit-thesis-defended-at">
+                                        Дата захисту
+                                    </Form.Label>
+                                    <Form.Control
+                                        id="edit-thesis-defended-at"
+                                        type="date"
+                                        value={defendedDate}
+                                        onChange={(e) => setDefendedDate(e.target.value)}
+                                        disabled={saving}
+                                    />
+                                </Form.Group>
+                            </Col>
+                        </Row>
                     )}
 
                     <Form.Group className="mb-3">

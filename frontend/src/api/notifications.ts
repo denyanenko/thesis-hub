@@ -10,7 +10,17 @@ export type SystemNotificationType =
     | 'thesis_unassigned'
     | 'thesis_status_updated'
     | 'campaign_student_override'
-    | 'campaign_supervisor_updated';
+    | 'campaign_supervisor_updated'
+    | 'campaign_status_changed'
+    | 'topic_submitted'
+    | 'topic_approved'
+    | 'topic_rejected'
+    | 'deadline_created'
+    | 'deadline_submitted'
+    | 'deadline_reviewed'
+    | 'deadline_reminder'
+    | 'defense_graded'
+    | 'supervisor_review_reminder';
 
 export interface SystemNotificationItem {
     id: number;

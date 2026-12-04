@@ -1,6 +1,6 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Alert from 'react-bootstrap/Alert';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
@@ -26,9 +26,11 @@ import AnonymousReviewCard from './AnonymousReviewCard';
 import {
     formatDateTimeShort,
     formatFullName,
+    getDefenseGradeScale,
     SUPERVISION_REQUEST_STATUS_META,
     THESIS_STATUS_META,
 } from './campaignLabels';
+import ThesisTopicCard from './ThesisTopicCard';
 import TopsisSelectionView from './TopsisSelectionView';
 
 interface StudentCampaignViewsProps {
@@ -222,6 +224,7 @@ export default function StudentCampaignViews({
     onWorkspaceUpdated,
 }: StudentCampaignViewsProps) {
     const navigate = useNavigate();
+    const location = useLocation();
     const queryClient = useQueryClient();
     const { uiMode, campaign, supervisors, myThesis, myRequests } = workspace;
     const [selectedSupervisor, setSelectedSupervisor] = useState<CampaignSupervisorItem | null>(
@@ -234,6 +237,15 @@ export default function StudentCampaignViews({
     const [actionSuccess, setActionSuccess] = useState<string | null>(null);
     const [openingThesisChat, setOpeningThesisChat] = useState(false);
     const [thesisChatError, setThesisChatError] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (location.hash === '#supervisor-survey' && myThesis?.status === 'defended') {
+            const target = document.getElementById('supervisor-survey');
+            if (target) {
+                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }
+    }, [location.hash, myThesis?.status, myThesis?.defenseGrade]);
 
     const activeQueue = useMemo(
         () =>
@@ -957,6 +969,15 @@ export default function StudentCampaignViews({
     }
 
     const thesisStatusMeta = THESIS_STATUS_META[myThesis.status];
+    const hasDefenseGrade =
+        myThesis.defenseGrade !== null && myThesis.defenseGrade !== undefined;
+    const defenseGradeScale = hasDefenseGrade
+        ? getDefenseGradeScale(myThesis.defenseGrade!)
+        : null;
+    const surveyPending =
+        myThesis.status === 'defended' &&
+        hasDefenseGrade &&
+        !myThesis.hasSubmittedReview;
 
     return (
         <div className="d-flex flex-column gap-4">
@@ -971,6 +992,41 @@ export default function StudentCampaignViews({
                 </Alert>
             )}
 
+            {surveyPending && defenseGradeScale && (
+                <Alert
+                    variant="warning"
+                    className="border-0 shadow-sm mb-0 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3"
+                >
+                    <div className="d-flex align-items-start gap-2">
+                        <i className="bi bi-star-fill fs-4 text-warning-emphasis flex-shrink-0" />
+                        <div>
+                            <div className="fw-bold">
+                                Вітаємо із захистом! Оцінку ({myThesis.defenseGrade} / 100 ·{' '}
+                                {defenseGradeScale.ects}) виставлено
+                            </div>
+                            <div className="small">
+                                Тепер відкрито анонімне опитування про співпрацю з вашим
+                                науковим керівником — ваші оцінки допоможуть майбутнім
+                                студентам під час вибору.
+                            </div>
+                        </div>
+                    </div>
+                    <Button
+                        size="sm"
+                        variant="warning"
+                        className="fw-semibold flex-shrink-0"
+                        onClick={() =>
+                            document
+                                .getElementById('supervisor-survey')
+                                ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                        }
+                    >
+                        <i className="bi bi-pencil-square me-1" />
+                        Пройти опитування
+                    </Button>
+                </Alert>
+            )}
+
             <Row className="g-4">
                 <Col lg={8}>
                     <Card className="border-0 shadow-sm h-100">
@@ -979,9 +1035,18 @@ export default function StudentCampaignViews({
                                 <span className="text-uppercase small fw-semibold text-muted">
                                     Моя кваліфікаційна робота
                                 </span>
-                                <Badge bg={thesisStatusMeta.badgeBg}>
-                                    {thesisStatusMeta.label}
-                                </Badge>
+                                <div className="d-flex flex-wrap align-items-center gap-2">
+                                    <Badge bg={thesisStatusMeta.badgeBg}>
+                                        {thesisStatusMeta.label}
+                                    </Badge>
+                                    {hasDefenseGrade && defenseGradeScale && (
+                                        <Badge bg={defenseGradeScale.badgeBg}>
+                                            <i className="bi bi-award-fill me-1" />
+                                            {myThesis.defenseGrade} / 100 ·{' '}
+                                            {defenseGradeScale.ects} ({defenseGradeScale.national})
+                                        </Badge>
+                                    )}
+                                </div>
                             </div>
 
                             <h4 className="fw-bold mb-2">
@@ -997,6 +1062,16 @@ export default function StudentCampaignViews({
                                     Керівника закріплено:{' '}
                                     <strong>{formatDateTimeShort(myThesis.assignedAt)}</strong>
                                 </span>
+                                {myThesis.deadlinesMetPercent !== null &&
+                                    myThesis.deadlinesMetPercent !== undefined && (
+                                        <span>
+                                            <i className="bi bi-speedometer2 me-1 text-primary" />
+                                            Дотримання дедлайнів:{' '}
+                                            <strong>
+                                                {Math.round(myThesis.deadlinesMetPercent)}%
+                                            </strong>
+                                        </span>
+                                    )}
                                 {myThesis.defendedAt && (
                                     <span>
                                         <i className="bi bi-award me-1 text-success" />
@@ -1004,14 +1079,16 @@ export default function StudentCampaignViews({
                                         <strong>{formatDateTimeShort(myThesis.defendedAt)}</strong>
                                     </span>
                                 )}
-                                {myThesis.defenseGrade !== null &&
-                                    myThesis.defenseGrade !== undefined && (
-                                        <span>
-                                            <i className="bi bi-patch-check me-1 text-primary" />
-                                            Оцінка захисту:{' '}
-                                            <strong>{myThesis.defenseGrade} / 100</strong>
-                                        </span>
-                                    )}
+                                {hasDefenseGrade && defenseGradeScale && (
+                                    <span>
+                                        <i className="bi bi-patch-check me-1 text-primary" />
+                                        Оцінка захисту:{' '}
+                                        <strong>
+                                            {myThesis.defenseGrade} / 100 ({defenseGradeScale.ects},{' '}
+                                            {defenseGradeScale.national})
+                                        </strong>
+                                    </span>
+                                )}
                             </div>
 
                             {uiMode === 'student_work_in_progress' && (
@@ -1021,27 +1098,56 @@ export default function StudentCampaignViews({
                                         Робочий простір виконання
                                     </div>
                                     <div className="small">
-                                        Ваш науковий керівник уже закріплений. У наступних
-                                        ітераціях тут з’являться узгодження теми, календарний план
-                                        контрольних точок, завантаження чернеток і коментарі
-                                        керівника.
+                                        Узгодьте та подайте тему роботи нижче, відстежуйте
+                                        контрольні дедлайни кампанії та керівника у графіку чи
+                                        в окремому{' '}
+                                        <Link
+                                            to={`/calendar?campaignId=${campaign.id}`}
+                                            className="alert-link"
+                                        >
+                                            Календарі
+                                        </Link>
+                                        , а робочі деталі обговорюйте в особистому чаті з
+                                        науковим керівником.
                                     </div>
                                 </Alert>
                             )}
 
                             {uiMode === 'student_defense' && (
-                                <Alert variant="warning" className="mb-0 border-0">
+                                <Alert
+                                    variant={hasDefenseGrade ? 'success' : 'warning'}
+                                    className="mb-0 border-0"
+                                >
                                     <div className="fw-semibold mb-1">
                                         <i className="bi bi-award me-2" />
-                                        Підготовка до захисту
+                                        {hasDefenseGrade
+                                            ? 'Захист завершено та оцінено'
+                                            : 'Підготовка до захисту'}
                                     </div>
                                     <div className="small">
-                                        Кампанія перейшла до етапу подання та захисту
-                                        {campaign.defenseStartsAt || campaign.defenseEndsAt
-                                            ? ` (${formatDateTimeShort(campaign.defenseStartsAt)} — ${formatDateTimeShort(campaign.defenseEndsAt)})`
-                                            : ''}
-                                        . На етапі захисту тут відображатимуться фінальне подання
-                                        документів, допуск та відгук керівника.
+                                        {hasDefenseGrade ? (
+                                            <>
+                                                Вашу кваліфікаційну роботу оцінено на{' '}
+                                                <strong>
+                                                    {myThesis.defenseGrade} / 100
+                                                </strong>
+                                                .{' '}
+                                                {myThesis.hasSubmittedReview
+                                                    ? 'Дякуємо за проходження анонімного опитування про керівника!'
+                                                    : 'Не забудьте заповнити анонімне опитування про співпрацю з керівником нижче.'}
+                                            </>
+                                        ) : (
+                                            <>
+                                                Кампанія перейшла до етапу подання та захисту
+                                                {campaign.defenseStartsAt ||
+                                                campaign.defenseEndsAt
+                                                    ? ` (${formatDateTimeShort(campaign.defenseStartsAt)} — ${formatDateTimeShort(campaign.defenseEndsAt)})`
+                                                    : ''}
+                                                . Перевірте коректність затвердженої теми та
+                                                виконайте усі фінальні контрольні етапи перед
+                                                захистом.
+                                            </>
+                                        )}
                                     </div>
                                 </Alert>
                             )}
@@ -1053,10 +1159,10 @@ export default function StudentCampaignViews({
                                         Підсумки кваліфікаційної роботи
                                     </div>
                                     <div className="small">
-                                        Роботу зафіксовано в архіві кампанії. Якщо роботу успішно
-                                        захищено, нижче ви можете залишити анонімний відгук про
-                                        співпрацю з науковим керівником — він допоможе наступним
-                                        потокам студентів під час вибору наукового керівника.
+                                        Роботу зафіксовано в архіві кампанії. Після виставлення
+                                        підсумкової оцінки захисту відкривається анонімне
+                                        опитування про співпрацю з науковим керівником — воно
+                                        допоможе наступним потокам студентів під час вибору.
                                     </div>
                                 </Alert>
                             )}
@@ -1136,7 +1242,21 @@ export default function StudentCampaignViews({
                 </Col>
             </Row>
 
-            {myThesis.status === 'defended' && (
+            {surveyPending && (
+                <AnonymousReviewCard
+                    campaignId={campaign.id}
+                    myThesis={myThesis}
+                    onWorkspaceUpdated={onWorkspaceUpdated}
+                />
+            )}
+
+            <ThesisTopicCard
+                campaign={campaign}
+                myThesis={myThesis}
+                onWorkspaceUpdated={onWorkspaceUpdated}
+            />
+
+            {!surveyPending && myThesis.status === 'defended' && (
                 <AnonymousReviewCard
                     campaignId={campaign.id}
                     myThesis={myThesis}

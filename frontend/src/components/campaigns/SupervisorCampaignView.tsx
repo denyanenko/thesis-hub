@@ -15,10 +15,12 @@ import Spinner from 'react-bootstrap/Spinner';
 import Table from 'react-bootstrap/Table';
 import {
     decideSupervisionRequest,
+    setSupervisorDefenseReadiness,
     updateMySupervisorQuota,
     type CampaignListItem,
     type CampaignMySupervisorSummary,
     type CampaignSupervisionRequestItem,
+    type CampaignSupervisorThesisItem,
     type CampaignWorkspaceResponse,
 } from '../../api/campaigns';
 import {
@@ -32,10 +34,17 @@ import { useIsDesktop } from '../../hooks/useMediaQuery';
 import {
     formatDateTimeShort,
     formatFullName,
+    getDefenseGradeScale,
     SUPERVISION_REQUEST_STATUS_META,
     THESIS_STATUS_META,
+    TOPIC_APPROVAL_STATUS_META,
 } from './campaignLabels';
 import QuotaStepperInput from './QuotaStepperInput';
+import {
+    EditThesisTopicModal,
+    ReviewTopicModal,
+    type TopicModalTarget,
+} from './TopicDecisionModals';
 
 interface SupervisorCampaignViewProps {
     workspace: CampaignWorkspaceResponse;
@@ -55,6 +64,21 @@ interface DecideRequestModalProps {
     decision: 'accept' | 'reject';
     onHide: () => void;
     onDecided: (next: CampaignWorkspaceResponse) => void;
+}
+
+function toTopicModalTarget(item: CampaignSupervisorThesisItem): TopicModalTarget {
+    return {
+        thesisId: item.id,
+        studentFullName: formatFullName(item.student),
+        groupName: item.student.groupName,
+        titleUk: item.titleUk,
+        titleEn: item.titleEn,
+        proposedTitleUk: item.proposedTitleUk,
+        proposedTitleEn: item.proposedTitleEn,
+        topicApprovalStatus: item.topicApprovalStatus,
+        topicStudentComment: item.topicStudentComment,
+        topicReviewComment: item.topicReviewComment,
+    };
 }
 
 function DecideRequestModal({
@@ -392,16 +416,27 @@ export default function SupervisorCampaignView({
     const [showQuotaModal, setShowQuotaModal] = useState(false);
     const [notice, setNotice] = useState<string | null>(null);
     const [chatError, setChatError] = useState<string | null>(null);
+    const [defenseError, setDefenseError] = useState<string | null>(null);
+    const [togglingDefenseId, setTogglingDefenseId] = useState<number | null>(null);
     const [openingChatKey, setOpeningChatKey] = useState<string | null>(null);
     const [requestFilter, setRequestFilter] = useState<'pending' | 'all'>('pending');
     const [decidingTarget, setDecidingTarget] = useState<{
         request: CampaignSupervisionRequestItem;
         decision: 'accept' | 'reject';
     } | null>(null);
+    const [reviewTopicTarget, setReviewTopicTarget] = useState<TopicModalTarget | null>(null);
+    const [editTopicTarget, setEditTopicTarget] = useState<TopicModalTarget | null>(null);
 
     const pendingIncomingCount = useMemo(
         () => incomingRequests.filter((r) => r.status === 'pending').length,
         [incomingRequests],
+    );
+
+    const pendingTopicsCount = useMemo(
+        () =>
+            mySupervisedTheses.filter((t) => t.topicApprovalStatus === 'pending')
+                .length,
+        [mySupervisedTheses],
     );
 
     const activeThesesCount = useMemo(
@@ -434,11 +469,43 @@ export default function SupervisorCampaignView({
         }
     };
 
+    const handleToggleDefenseReadiness = async (item: CampaignSupervisorThesisItem) => {
+        setDefenseError(null);
+        setNotice(null);
+        setTogglingDefenseId(item.id);
+        const nextReady = item.status !== 'ready_for_defense';
+        try {
+            const next = await setSupervisorDefenseReadiness(
+                campaign.id,
+                item.id,
+                nextReady,
+            );
+            onWorkspaceUpdated(next);
+            setNotice(
+                nextReady
+                    ? `Студента ${formatFullName(item.student)} допущено до захисту.`
+                    : `Допуск до захисту для студента ${formatFullName(item.student)} знято.`,
+            );
+        } catch (err) {
+            setDefenseError(
+                err instanceof ApiError
+                    ? err.message
+                    : 'Не вдалося оновити допуск до захисту.',
+            );
+        } finally {
+            setTogglingDefenseId(null);
+        }
+    };
+
     const canAcceptRequests =
         campaign.status === 'supervisor_selection' &&
         Boolean(mySupervisor?.isParticipating) &&
         (mySupervisor?.remainingSlots === null ||
             (mySupervisor?.remainingSlots ?? 0) > 0);
+
+    const canModifyTopics = campaign.status !== 'completed';
+    const canToggleDefenseReadiness =
+        campaign.status === 'in_progress' || campaign.status === 'defense';
 
     const loadPercent =
         mySupervisor && mySupervisor.effectiveQuota && mySupervisor.effectiveQuota > 0
@@ -475,6 +542,17 @@ export default function SupervisorCampaignView({
                     className="mb-0"
                 >
                     {chatError}
+                </Alert>
+            )}
+
+            {defenseError && (
+                <Alert
+                    variant="danger"
+                    dismissible
+                    onClose={() => setDefenseError(null)}
+                    className="mb-0"
+                >
+                    {defenseError}
                 </Alert>
             )}
 
@@ -587,8 +665,10 @@ export default function SupervisorCampaignView({
                                         Етап виконання кваліфікаційних робіт
                                     </div>
                                     <div className="small text-muted">
-                                        Нижче наведено список закріплених за вами студентів у цій
-                                        кампанії.
+                                        Нижче наведено список закріплених за вами студентів: ви
+                                        можете затверджувати чи редагувати їхні теми (УКР + ENG),
+                                        позначати допуск до захисту, керувати контрольними
+                                        дедлайнами та спілкуватися в чатах.
                                     </div>
                                 </div>
                             )}
@@ -601,7 +681,9 @@ export default function SupervisorCampaignView({
                                     <div className="small text-muted">
                                         Період захисту:{' '}
                                         {formatDateTimeShort(campaign.defenseStartsAt)} —{' '}
-                                        {formatDateTimeShort(campaign.defenseEndsAt)}.
+                                        {formatDateTimeShort(campaign.defenseEndsAt)}. Ви можете
+                                        позначати допуск своїх підопічних до захисту та
+                                        переглядати виставлені оцінки нижче.
                                     </div>
                                 </div>
                             )}
@@ -612,8 +694,8 @@ export default function SupervisorCampaignView({
                                         Кампанію завершено
                                     </div>
                                     <div className="small text-muted">
-                                        Дані архівовано. Нижче збережено список ваших випускників у
-                                        цій кампанії.
+                                        Дані архівовано. Нижче збережено список ваших випускників
+                                        та підсумкові оцінки захисту в цій кампанії.
                                     </div>
                                 </div>
                             )}
@@ -621,6 +703,23 @@ export default function SupervisorCampaignView({
                     </Card>
                 </Col>
             </Row>
+
+            {pendingTopicsCount > 0 && (
+                <Alert variant="warning" className="border-0 shadow-sm mb-0 py-3">
+                    <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                        <div>
+                            <i className="bi bi-file-earmark-check me-2" />
+                            <strong>
+                                {pendingTopicsCount}{' '}
+                                {pendingTopicsCount === 1
+                                    ? 'тема очікує вашого затвердження'
+                                    : 'тем очікують вашого затвердження'}
+                            </strong>{' '}
+                            — перегляньте подані формулювання у таблиці підопічних нижче.
+                        </div>
+                    </div>
+                </Alert>
+            )}
 
             {showRequestsCard && (
                 <Card className="border-0 shadow-sm">
@@ -829,9 +928,16 @@ export default function SupervisorCampaignView({
 
             <Card className="border-0 shadow-sm">
                 <Card.Header className="bg-white py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
-                    <h5 className="mb-0 fw-bold fs-6">
-                        Мої закріплені студенти ({mySupervisedTheses.length})
-                    </h5>
+                    <div className="d-flex align-items-center gap-2">
+                        <h5 className="mb-0 fw-bold fs-6">
+                            Мої закріплені студенти ({mySupervisedTheses.length})
+                        </h5>
+                        {pendingTopicsCount > 0 && (
+                            <Badge bg="warning" text="dark">
+                                Тем на розгляді: {pendingTopicsCount}
+                            </Badge>
+                        )}
+                    </div>
                     {activeThesesCount > 0 && (
                         <Button
                             size="sm"
@@ -863,16 +969,33 @@ export default function SupervisorCampaignView({
                                 <tr>
                                     <th>Студент</th>
                                     <th>Група</th>
-                                    <th>Тема роботи</th>
-                                    <th>Статус</th>
-                                    <th>Закріплено</th>
-                                    <th className="text-end">Чат</th>
+                                    <th>Тема роботи та затвердження</th>
+                                    <th>Статус / Захист</th>
+                                    <th className="text-end">Дії</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {mySupervisedTheses.map((item) => {
                                     const meta = THESIS_STATUS_META[item.status];
+                                    const topicMeta =
+                                        TOPIC_APPROVAL_STATUS_META[item.topicApprovalStatus];
                                     const thesisChatKey = `thesis-${item.id}`;
+                                    const isPendingTopic =
+                                        item.topicApprovalStatus === 'pending' &&
+                                        Boolean(item.proposedTitleUk);
+                                    const isFinalStatus =
+                                        item.status === 'defended' ||
+                                        item.status === 'failed' ||
+                                        item.status === 'withdrawn';
+                                    const canEditThisTopic =
+                                        canModifyTopics && !isFinalStatus;
+                                    const canToggleReadiness =
+                                        canToggleDefenseReadiness && !isFinalStatus;
+                                    const gradeScale =
+                                        item.defenseGrade !== null
+                                            ? getDefenseGradeScale(item.defenseGrade)
+                                            : null;
+
                                     return (
                                         <tr key={item.id}>
                                             <td>
@@ -889,42 +1012,164 @@ export default function SupervisorCampaignView({
                                                 </div>
                                             </td>
                                             <td>{item.student.groupName ?? '—'}</td>
-                                            <td>
+                                            <td style={{ maxWidth: '420px' }}>
+                                                <div className="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                                    <Badge
+                                                        bg={topicMeta.badgeBg}
+                                                        text={topicMeta.badgeText}
+                                                    >
+                                                        <i className={`bi ${topicMeta.icon} me-1`} />
+                                                        {topicMeta.label}
+                                                    </Badge>
+                                                    {item.deadlinesMetPercent !== null && (
+                                                        <Badge
+                                                            bg="light"
+                                                            text="dark"
+                                                            className="border fw-normal"
+                                                            title="Дотримання дедлайнів"
+                                                        >
+                                                            Дедлайни:{' '}
+                                                            {Math.round(item.deadlinesMetPercent)}%
+                                                        </Badge>
+                                                    )}
+                                                </div>
+
                                                 {item.titleUk ? (
-                                                    <span>{item.titleUk}</span>
+                                                    <>
+                                                        <div className="small fw-medium">
+                                                            {item.titleUk}
+                                                        </div>
+                                                        {item.titleEn && (
+                                                            <div className="small text-muted fst-italic">
+                                                                {item.titleEn}
+                                                            </div>
+                                                        )}
+                                                    </>
                                                 ) : (
-                                                    <span className="text-muted fst-italic">
-                                                        Тему ще не задано
-                                                    </span>
+                                                    !isPendingTopic && (
+                                                        <span className="small text-muted fst-italic">
+                                                            Тему ще не затверджено
+                                                        </span>
+                                                    )
+                                                )}
+
+                                                {isPendingTopic && (
+                                                    <div className="small mt-1 p-2 rounded-2 bg-warning bg-opacity-10 border border-warning-subtle">
+                                                        <div className="fw-semibold text-warning-emphasis">
+                                                            Подано на затвердження:
+                                                        </div>
+                                                        <div>{item.proposedTitleUk}</div>
+                                                        {item.proposedTitleEn && (
+                                                            <div className="text-muted fst-italic">
+                                                                {item.proposedTitleEn}
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 )}
                                             </td>
                                             <td>
-                                                <Badge bg={meta.badgeBg}>{meta.label}</Badge>
-                                            </td>
-                                            <td className="text-muted small">
-                                                {formatDateTimeShort(item.assignedAt)}
+                                                <div className="d-flex flex-wrap align-items-center gap-1">
+                                                    <Badge bg={meta.badgeBg}>{meta.label}</Badge>
+                                                    {item.defenseGrade !== null && gradeScale && (
+                                                        <Badge bg={gradeScale.badgeBg}>
+                                                            {item.defenseGrade} / 100 ·{' '}
+                                                            {gradeScale.ects}
+                                                        </Badge>
+                                                    )}
+                                                </div>
+                                                <div className="small text-muted mt-1">
+                                                    {item.defendedAt
+                                                        ? `Захист: ${formatDateTimeShort(item.defendedAt)}`
+                                                        : formatDateTimeShort(item.assignedAt)}
+                                                </div>
                                             </td>
                                             <td className="text-end">
-                                                <Button
-                                                    size="sm"
-                                                    variant="outline-primary"
-                                                    disabled={openingChatKey !== null}
-                                                    title="Відкрити особистий чат зі студентом"
-                                                    onClick={() =>
-                                                        void handleOpenChat(thesisChatKey, () =>
-                                                            openThesisChat(item.id),
-                                                        )
-                                                    }
-                                                >
-                                                    {openingChatKey === thesisChatKey ? (
-                                                        <Spinner size="sm" />
-                                                    ) : (
-                                                        <>
-                                                            <i className="bi bi-chat-dots me-1" />
-                                                            Чат
-                                                        </>
+                                                <div className="d-inline-flex flex-wrap justify-content-end gap-1">
+                                                    {isPendingTopic && canEditThisTopic && (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="warning"
+                                                            onClick={() =>
+                                                                setReviewTopicTarget(
+                                                                    toTopicModalTarget(item),
+                                                                )
+                                                            }
+                                                        >
+                                                            <i className="bi bi-check2-square me-1" />
+                                                            Розглянути тему
+                                                        </Button>
                                                     )}
-                                                </Button>
+                                                    {canToggleReadiness && (
+                                                        <Button
+                                                            size="sm"
+                                                            variant={
+                                                                item.status === 'ready_for_defense'
+                                                                    ? 'outline-warning'
+                                                                    : 'outline-success'
+                                                            }
+                                                            disabled={togglingDefenseId !== null}
+                                                            title={
+                                                                item.status === 'ready_for_defense'
+                                                                    ? 'Зняти позначку допуску до захисту'
+                                                                    : 'Позначити студента як допущеного до захисту'
+                                                            }
+                                                            onClick={() =>
+                                                                void handleToggleDefenseReadiness(
+                                                                    item,
+                                                                )
+                                                            }
+                                                        >
+                                                            {togglingDefenseId === item.id ? (
+                                                                <Spinner size="sm" />
+                                                            ) : item.status ===
+                                                              'ready_for_defense' ? (
+                                                                <>
+                                                                    <i className="bi bi-arrow-counterclockwise me-1" />
+                                                                    Зняти допуск
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <i className="bi bi-patch-check me-1" />
+                                                                    Допустити
+                                                                </>
+                                                            )}
+                                                        </Button>
+                                                    )}
+                                                    {canEditThisTopic && (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline-secondary"
+                                                            title="Редагувати або затвердити тему"
+                                                            onClick={() =>
+                                                                setEditTopicTarget(
+                                                                    toTopicModalTarget(item),
+                                                                )
+                                                            }
+                                                        >
+                                                            <i className="bi bi-pencil" />
+                                                        </Button>
+                                                    )}
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline-primary"
+                                                        disabled={openingChatKey !== null}
+                                                        title="Відкрити особистий чат зі студентом"
+                                                        onClick={() =>
+                                                            void handleOpenChat(thesisChatKey, () =>
+                                                                openThesisChat(item.id),
+                                                            )
+                                                        }
+                                                    >
+                                                        {openingChatKey === thesisChatKey ? (
+                                                            <Spinner size="sm" />
+                                                        ) : (
+                                                            <>
+                                                                <i className="bi bi-chat-dots me-1" />
+                                                                Чат
+                                                            </>
+                                                        )}
+                                                    </Button>
+                                                </div>
                                             </td>
                                         </tr>
                                     );
@@ -935,7 +1180,24 @@ export default function SupervisorCampaignView({
                         <div className="d-flex flex-column gap-3">
                             {mySupervisedTheses.map((item) => {
                                 const meta = THESIS_STATUS_META[item.status];
+                                const topicMeta =
+                                    TOPIC_APPROVAL_STATUS_META[item.topicApprovalStatus];
                                 const thesisChatKey = `thesis-${item.id}`;
+                                const isPendingTopic =
+                                    item.topicApprovalStatus === 'pending' &&
+                                    Boolean(item.proposedTitleUk);
+                                const isFinalStatus =
+                                    item.status === 'defended' ||
+                                    item.status === 'failed' ||
+                                    item.status === 'withdrawn';
+                                const canEditThisTopic = canModifyTopics && !isFinalStatus;
+                                const canToggleReadiness =
+                                    canToggleDefenseReadiness && !isFinalStatus;
+                                const gradeScale =
+                                    item.defenseGrade !== null
+                                        ? getDefenseGradeScale(item.defenseGrade)
+                                        : null;
+
                                 return (
                                     <div key={item.id} className="border rounded-3 p-3">
                                         <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
@@ -947,20 +1209,127 @@ export default function SupervisorCampaignView({
                                                     {formatFullName(item.student)}
                                                 </Link>
                                             </div>
-                                            <Badge bg={meta.badgeBg}>{meta.label}</Badge>
+                                            <div className="d-flex flex-wrap justify-content-end gap-1">
+                                                <Badge bg={meta.badgeBg}>{meta.label}</Badge>
+                                                {item.defenseGrade !== null && gradeScale && (
+                                                    <Badge bg={gradeScale.badgeBg}>
+                                                        {item.defenseGrade}/100 · {gradeScale.ects}
+                                                    </Badge>
+                                                )}
+                                            </div>
                                         </div>
                                         <div className="small text-muted mb-2">
                                             {item.student.groupName ?? 'Без групи'} ·{' '}
                                             {item.student.studentNumber}
+                                            {item.defendedAt &&
+                                                ` · Захист: ${formatDateTimeShort(item.defendedAt)}`}
                                         </div>
-                                        <div className="small">
-                                            {item.titleUk || (
-                                                <span className="text-muted fst-italic">
-                                                    Тему ще не задано
-                                                </span>
+                                        <div className="mb-2 d-flex flex-wrap gap-1">
+                                            <Badge
+                                                bg={topicMeta.badgeBg}
+                                                text={topicMeta.badgeText}
+                                            >
+                                                <i className={`bi ${topicMeta.icon} me-1`} />
+                                                {topicMeta.label}
+                                            </Badge>
+                                            {item.deadlinesMetPercent !== null && (
+                                                <Badge
+                                                    bg="light"
+                                                    text="dark"
+                                                    className="border fw-normal"
+                                                >
+                                                    Дедлайни: {Math.round(item.deadlinesMetPercent)}%
+                                                </Badge>
                                             )}
                                         </div>
-                                        <div className="mt-2 pt-2 border-top d-flex justify-content-end">
+                                        <div className="small">
+                                            {item.titleUk ? (
+                                                <>
+                                                    <div className="fw-medium">{item.titleUk}</div>
+                                                    {item.titleEn && (
+                                                        <div className="text-muted fst-italic">
+                                                            {item.titleEn}
+                                                        </div>
+                                                    )}
+                                                </>
+                                            ) : (
+                                                !isPendingTopic && (
+                                                    <span className="text-muted fst-italic">
+                                                        Тему ще не затверджено
+                                                    </span>
+                                                )
+                                            )}
+                                        </div>
+                                        {isPendingTopic && (
+                                            <div className="small mt-2 p-2 rounded-2 bg-warning bg-opacity-10 border border-warning-subtle">
+                                                <div className="fw-semibold text-warning-emphasis">
+                                                    Подано на затвердження:
+                                                </div>
+                                                <div>{item.proposedTitleUk}</div>
+                                                {item.proposedTitleEn && (
+                                                    <div className="text-muted fst-italic">
+                                                        {item.proposedTitleEn}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                        <div className="mt-2 pt-2 border-top d-flex flex-wrap justify-content-end gap-2">
+                                            {isPendingTopic && canEditThisTopic && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="warning"
+                                                    onClick={() =>
+                                                        setReviewTopicTarget(
+                                                            toTopicModalTarget(item),
+                                                        )
+                                                    }
+                                                >
+                                                    <i className="bi bi-check2-square me-1" />
+                                                    Розглянути тему
+                                                </Button>
+                                            )}
+                                            {canToggleReadiness && (
+                                                <Button
+                                                    size="sm"
+                                                    variant={
+                                                        item.status === 'ready_for_defense'
+                                                            ? 'outline-warning'
+                                                            : 'outline-success'
+                                                    }
+                                                    disabled={togglingDefenseId !== null}
+                                                    onClick={() =>
+                                                        void handleToggleDefenseReadiness(item)
+                                                    }
+                                                >
+                                                    {togglingDefenseId === item.id ? (
+                                                        <Spinner size="sm" className="me-1" />
+                                                    ) : item.status === 'ready_for_defense' ? (
+                                                        <>
+                                                            <i className="bi bi-arrow-counterclockwise me-1" />
+                                                            Зняти допуск
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <i className="bi bi-patch-check me-1" />
+                                                            Допустити до захисту
+                                                        </>
+                                                    )}
+                                                </Button>
+                                            )}
+                                            {canEditThisTopic && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline-secondary"
+                                                    onClick={() =>
+                                                        setEditTopicTarget(
+                                                            toTopicModalTarget(item),
+                                                        )
+                                                    }
+                                                >
+                                                    <i className="bi bi-pencil me-1" />
+                                                    Тема
+                                                </Button>
+                                            )}
                                             <Button
                                                 size="sm"
                                                 variant="outline-primary"
@@ -1011,6 +1380,37 @@ export default function SupervisorCampaignView({
                             decidingTarget.decision === 'accept'
                                 ? `Заявку студента ${formatFullName(decidingTarget.request.student)} прийнято. Студента закріплено за вами.`
                                 : `Заявку студента ${formatFullName(decidingTarget.request.student)} відхилено.`,
+                        );
+                    }}
+                />
+            )}
+
+            {reviewTopicTarget && (
+                <ReviewTopicModal
+                    campaignId={campaign.id}
+                    target={reviewTopicTarget}
+                    onHide={() => setReviewTopicTarget(null)}
+                    onDecided={(next, decision) => {
+                        onWorkspaceUpdated(next);
+                        setNotice(
+                            decision === 'approve'
+                                ? `Тему студента ${reviewTopicTarget.studentFullName} затверджено.`
+                                : `Тему студента ${reviewTopicTarget.studentFullName} повернуто на доопрацювання.`,
+                        );
+                    }}
+                />
+            )}
+
+            {editTopicTarget && (
+                <EditThesisTopicModal
+                    campaignId={campaign.id}
+                    requireEnglishTitle={campaign.requireEnglishTitle}
+                    target={editTopicTarget}
+                    onHide={() => setEditTopicTarget(null)}
+                    onSaved={(next) => {
+                        onWorkspaceUpdated(next);
+                        setNotice(
+                            `Тему студента ${editTopicTarget.studentFullName} оновлено та затверджено.`,
                         );
                     }}
                 />

@@ -11,6 +11,7 @@ import ProfilePage from './pages/ProfilePage';
 import PublicProfilePage from './pages/PublicProfilePage';
 import CampaignsPage from './pages/CampaignsPage';
 import CampaignWorkspacePage from './pages/CampaignWorkspacePage';
+import CalendarPage from './pages/CalendarPage';
 import ChatsPage from './pages/ChatsPage';
 import OrgStructurePage from './pages/OrgStructurePage';
 import SpecialtiesPage from './pages/SpecialtiesPage';
@@ -57,6 +58,7 @@ export default function App() {
                         <Route path="supervisors/:id" element={<PublicProfilePage />} />
                         <Route path="campaigns" element={<CampaignsPage />} />
                         <Route path="campaigns/:id" element={<CampaignWorkspacePage />} />
+                        <Route path="calendar" element={<CalendarPage />} />
                     </Route>
 
                     {/* Адміністрування */}

@@ -42,28 +42,60 @@ export default function AnonymousReviewCard({
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
+    const hasGrade =
+        myThesis.defenseGrade !== null && myThesis.defenseGrade !== undefined;
+    const isUnlocked = myThesis.status === 'defended' && hasGrade;
+
     const { data: criteria, isPending } = useQuery({
         queryKey: ACTIVE_REVIEW_CRITERIA_KEY,
         queryFn: fetchActiveReviewCriteria,
-        enabled: myThesis.status === 'defended' && !myThesis.hasSubmittedReview,
+        enabled: isUnlocked && !myThesis.hasSubmittedReview,
     });
 
     if (myThesis.status !== 'defended') {
         return null;
     }
 
+    if (!hasGrade) {
+        return (
+            <Card id="supervisor-survey" className="border-0 shadow-sm">
+                <Card.Body className="p-4">
+                    <div className="d-flex align-items-start gap-3">
+                        <i className="bi bi-hourglass-split fs-2 text-primary flex-shrink-0" />
+                        <div>
+                            <h5 className="fw-bold mb-1">
+                                Анонімне опитування про наукового керівника
+                            </h5>
+                            <p className="text-muted small mb-0">
+                                Вашу роботу позначено як захищену. Анонімне
+                                опитування щодо співпраці з керівником відкриється
+                                одразу після того, як адміністратор внесе
+                                підсумкову оцінку захисту — ви отримаєте
+                                сповіщення.
+                            </p>
+                        </div>
+                    </div>
+                </Card.Body>
+            </Card>
+        );
+    }
+
     if (myThesis.hasSubmittedReview) {
         return (
-            <Card className="border-0 shadow-sm">
+            <Card id="supervisor-survey" className="border-0 shadow-sm">
                 <Card.Body className="p-4">
                     <div className="d-flex align-items-start gap-3">
                         <i className="bi bi-shield-check fs-2 text-success flex-shrink-0" />
                         <div>
-                            <h5 className="fw-bold mb-1">Анонімний відгук зараховано</h5>
+                            <h5 className="fw-bold mb-1">
+                                Анонімний відгук зараховано
+                            </h5>
                             <p className="text-muted small mb-0">
-                                Дякуємо за оцінку співпраці з науковим керівником! Ваші бали
-                                збережено окремо без прив’язки до вашого профілю чи роботи — вони
-                                допоможуть майбутнім студентам під час вибору керівника.
+                                Дякуємо за оцінку співпраці з науковим
+                                керівником! Ваші бали збережено окремо без
+                                прив’язки до вашого профілю чи роботи — вони
+                                допоможуть майбутнім студентам під час вибору
+                                керівника.
                             </p>
                         </div>
                     </div>
@@ -73,15 +105,19 @@ export default function AnonymousReviewCard({
     }
 
     const activeCriteria = criteria ?? [];
+    const scoredCount = activeCriteria.filter(
+        (c) => typeof scores[c.id] === 'number' && scores[c.id] >= 1,
+    ).length;
     const allScored =
-        activeCriteria.length > 0 &&
-        activeCriteria.every((c) => typeof scores[c.id] === 'number' && scores[c.id] >= 1);
+        activeCriteria.length > 0 && scoredCount === activeCriteria.length;
 
     const handleSubmit = async (e: FormEvent) => {
         e.preventDefault();
         setError(null);
         if (!allScored) {
-            setError('Будь ласка, виставте оцінку від 1 до 5 за кожним критерієм.');
+            setError(
+                'Будь ласка, виставте оцінку від 1 до 5 за кожним критерієм.',
+            );
             return;
         }
 
@@ -107,29 +143,43 @@ export default function AnonymousReviewCard({
     };
 
     return (
-        <Card className="border-0 shadow-sm">
+        <Card
+            id="supervisor-survey"
+            className="border-0 shadow-sm border-top border-3 border-warning"
+        >
             <Card.Header className="bg-white py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
                 <div>
                     <h5 className="mb-0 fw-bold fs-6">
                         <i className="bi bi-star-half text-warning me-2" />
-                        Анонімне оцінювання наукового керівника
+                        Анонімне опитування про наукового керівника
                     </h5>
                     <div className="small text-muted">
                         Керівник: {formatFullName(myThesis.supervisor)}
                     </div>
                 </div>
-                <Badge bg="success-subtle" text="success">
-                    <i className="bi bi-incognito me-1" />
-                    Повністю анонімно
-                </Badge>
+                <div className="d-flex align-items-center gap-2">
+                    {activeCriteria.length > 0 && (
+                        <Badge bg={allScored ? 'primary' : 'light'} text={allScored ? undefined : 'dark'}>
+                            Оцінено {scoredCount} з {activeCriteria.length}
+                        </Badge>
+                    )}
+                    <Badge bg="success-subtle" text="success">
+                        <i className="bi bi-incognito me-1" />
+                        Повністю анонімно
+                    </Badge>
+                </div>
             </Card.Header>
             <Card.Body className="p-4">
                 <Alert variant="light" className="border small mb-4">
                     <i className="bi bi-shield-lock me-2 text-primary" />
-                    Система фіксує лише факт проходження анкети, щоб уникнути повторного
-                    голосування, а самі оцінки та коментар зберігаються{' '}
-                    <strong>без жодного зв’язку з вашим акаунтом чи роботою</strong>. Відгук можна
-                    надіслати лише один раз.
+                    Система фіксує лише факт проходження анкети, щоб уникнути
+                    повторного голосування, а самі оцінки та коментар
+                    зберігаються{' '}
+                    <strong>
+                        без жодного зв’язку з вашим акаунтом чи роботою
+                    </strong>
+                    . Ваші відповіді допоможуть майбутнім студентам обрати
+                    керівника. Відгук можна надіслати лише один раз.
                 </Alert>
 
                 {error && (
@@ -153,10 +203,15 @@ export default function AnonymousReviewCard({
                             {activeCriteria.map((criterion) => {
                                 const current = scores[criterion.id] ?? 0;
                                 return (
-                                    <div key={criterion.id} className="border rounded-3 p-3">
+                                    <div
+                                        key={criterion.id}
+                                        className="border rounded-3 p-3"
+                                    >
                                         <div className="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
                                             <div>
-                                                <div className="fw-semibold">{criterion.name}</div>
+                                                <div className="fw-semibold">
+                                                    {criterion.name}
+                                                </div>
                                                 {criterion.description && (
                                                     <div className="small text-muted">
                                                         {criterion.description}
@@ -175,17 +230,26 @@ export default function AnonymousReviewCard({
                                                                 : 'outline-secondary'
                                                         }
                                                         onClick={() =>
-                                                            setScores((prev) => ({
-                                                                ...prev,
-                                                                [criterion.id]: star,
-                                                            }))
+                                                            setScores(
+                                                                (prev) => ({
+                                                                    ...prev,
+                                                                    [criterion.id]:
+                                                                        star,
+                                                                }),
+                                                            )
                                                         }
                                                         disabled={submitting}
-                                                        title={SCORE_LABELS[star]}
+                                                        title={
+                                                            SCORE_LABELS[star]
+                                                        }
                                                         aria-label={`${criterion.name}: ${star} з 5`}
                                                     >
                                                         <i
-                                                            className={`bi ${current >= star ? 'bi-star-fill' : 'bi-star'}`}
+                                                            className={`bi ${
+                                                                current >= star
+                                                                    ? 'bi-star-fill'
+                                                                    : 'bi-star'
+                                                            }`}
                                                         />
                                                     </Button>
                                                 ))}
@@ -193,7 +257,9 @@ export default function AnonymousReviewCard({
                                                     className="small fw-semibold ms-2 text-muted"
                                                     style={{ minWidth: '32px' }}
                                                 >
-                                                    {current > 0 ? `${current}/5` : '—'}
+                                                    {current > 0
+                                                        ? `${current}/5`
+                                                        : '—'}
                                                 </span>
                                             </div>
                                         </div>
@@ -205,7 +271,9 @@ export default function AnonymousReviewCard({
                         <Form.Group className="mb-3">
                             <Form.Label htmlFor="anonymous-review-comment">
                                 Анонімний коментар{' '}
-                                <span className="text-muted fw-normal">(необов’язково)</span>
+                                <span className="text-muted fw-normal">
+                                    (необов’язково)
+                                </span>
                             </Form.Label>
                             <Form.Control
                                 id="anonymous-review-comment"

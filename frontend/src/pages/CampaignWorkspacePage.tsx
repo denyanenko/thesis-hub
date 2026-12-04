@@ -13,8 +13,10 @@ import {
     type CampaignWorkspaceResponse,
 } from '../api/campaigns';
 import { ApiError } from '../api/client';
+import { CALENDAR_KEY, campaignDeadlinesKey } from '../api/deadlines';
 import AdminCampaignRequestsSection from '../components/campaigns/AdminCampaignRequestsSection';
 import AdminCampaignWorkspace from '../components/campaigns/AdminCampaignWorkspace';
+import CampaignDeadlinesSection from '../components/campaigns/CampaignDeadlinesSection';
 import CampaignPhaseStepper from '../components/campaigns/CampaignPhaseStepper';
 import StudentCampaignViews from '../components/campaigns/StudentCampaignViews';
 import SupervisorCampaignView from '../components/campaigns/SupervisorCampaignView';
@@ -44,10 +46,21 @@ export default function CampaignWorkspacePage() {
     const handleWorkspaceUpdated = (next: CampaignWorkspaceResponse) => {
         queryClient.setQueryData(campaignWorkspaceKey(campaignId), next);
         void queryClient.invalidateQueries({ queryKey: CAMPAIGNS_KEY });
+        void queryClient.invalidateQueries({
+            queryKey: campaignDeadlinesKey(campaignId),
+        });
+        void queryClient.invalidateQueries({ queryKey: CALENDAR_KEY });
+    };
+
+    const handleDeadlinesMutated = () => {
+        void queryClient.invalidateQueries({
+            queryKey: campaignWorkspaceKey(campaignId),
+        });
     };
 
     const handleDeleted = () => {
         void queryClient.invalidateQueries({ queryKey: CAMPAIGNS_KEY });
+        void queryClient.invalidateQueries({ queryKey: CALENDAR_KEY });
         navigate('/campaigns', { replace: true });
     };
 
@@ -176,6 +189,12 @@ export default function CampaignWorkspacePage() {
                     onWorkspaceUpdated={handleWorkspaceUpdated}
                 />
             )}
+
+            {/* Графік та дедлайни кампанії */}
+            <CampaignDeadlinesSection
+                campaignId={campaignId}
+                onWorkspaceMutated={handleDeadlinesMutated}
+            />
         </Container>
     );
 }

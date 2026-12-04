@@ -66,6 +66,46 @@ const TYPE_VISUALS: Record<
         icon: 'bi-sliders',
         toneClass: 'text-secondary bg-secondary-subtle',
     },
+    campaign_status_changed: {
+        icon: 'bi-flag-fill',
+        toneClass: 'text-info bg-info-subtle',
+    },
+    topic_submitted: {
+        icon: 'bi-file-earmark-text-fill',
+        toneClass: 'text-primary bg-primary-subtle',
+    },
+    topic_approved: {
+        icon: 'bi-patch-check-fill',
+        toneClass: 'text-success bg-success-subtle',
+    },
+    topic_rejected: {
+        icon: 'bi-pencil-square',
+        toneClass: 'text-warning bg-warning-subtle',
+    },
+    deadline_created: {
+        icon: 'bi-calendar-plus-fill',
+        toneClass: 'text-primary bg-primary-subtle',
+    },
+    deadline_submitted: {
+        icon: 'bi-clipboard-check-fill',
+        toneClass: 'text-info bg-info-subtle',
+    },
+    deadline_reviewed: {
+        icon: 'bi-check2-circle',
+        toneClass: 'text-success bg-success-subtle',
+    },
+    deadline_reminder: {
+        icon: 'bi-alarm-fill',
+        toneClass: 'text-danger bg-danger-subtle',
+    },
+    defense_graded: {
+        icon: 'bi-award-fill',
+        toneClass: 'text-success bg-success-subtle',
+    },
+    supervisor_review_reminder: {
+        icon: 'bi-star-fill',
+        toneClass: 'text-warning bg-warning-subtle',
+    },
 };
 
 const TIME_FORMAT = new Intl.DateTimeFormat('uk-UA', {
@@ -353,7 +393,10 @@ export default function NotificationBell({ onNavigate }: NotificationBellProps) 
                     ) : (
                         <>
                             {visibleItems.map((item) => {
-                                const visual = TYPE_VISUALS[item.type];
+                                const visual = TYPE_VISUALS[item.type] ?? {
+                                    icon: 'bi-bell-fill',
+                                    toneClass: 'text-secondary bg-secondary-subtle',
+                                };
                                 return (
                                     <div
                                         key={item.id}

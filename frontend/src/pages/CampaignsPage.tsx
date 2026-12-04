@@ -31,6 +31,7 @@ import {
     DEGREE_LEVEL_LABELS,
     formatDateTimeShort,
     formatFullName,
+    getDefenseGradeScale,
     THESIS_STATUS_META,
 } from '../components/campaigns/campaignLabels';
 import { useIsDesktop } from '../hooks/useMediaQuery';
@@ -73,6 +74,20 @@ export default function CampaignsPage() {
 
     const items = useMemo(() => data?.items ?? [], [data?.items]);
     const academicYears = data?.academicYears ?? [];
+    const pendingSurveyCampaigns = useMemo(
+        () =>
+            user?.role === 'student'
+                ? items.filter(
+                      (c) =>
+                          c.myThesis?.status === 'defended' &&
+                          c.myThesis.defenseGrade !== null &&
+                          c.myThesis.defenseGrade !== undefined &&
+                          !c.myThesis.hasSubmittedReview,
+                  )
+                : [],
+        [items, user?.role],
+    );
+
     const {
         visibleItems,
         hasMore,
@@ -139,6 +154,41 @@ export default function CampaignsPage() {
                 >
                     <i className="bi bi-check-circle-fill me-2" />
                     {createdNotice}
+                </Alert>
+            )}
+
+            {pendingSurveyCampaigns.length > 0 && (
+                <Alert
+                    variant="warning"
+                    className="border-0 shadow-sm mb-4 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3"
+                >
+                    <div className="d-flex align-items-start gap-2">
+                        <i className="bi bi-star-fill fs-5 text-warning-emphasis flex-shrink-0 mt-1" />
+                        <div>
+                            <div className="fw-semibold">
+                                Відкрито анонімне опитування про наукового керівника
+                            </div>
+                            <div className="small">
+                                Оцінку захисту вже виставлено! Поділіться анонімним
+                                відгуком про співпрацю з керівником — це допоможе
+                                майбутнім студентам.
+                            </div>
+                        </div>
+                    </div>
+                    <div className="d-flex flex-wrap gap-2 flex-shrink-0">
+                        {pendingSurveyCampaigns.map((c) => (
+                            <Link
+                                key={c.id}
+                                to={`/campaigns/${c.id}#supervisor-survey`}
+                                className="btn btn-sm btn-warning fw-semibold"
+                            >
+                                <i className="bi bi-pencil-square me-1" />
+                                {pendingSurveyCampaigns.length === 1
+                                    ? 'Пройти опитування'
+                                    : `Опитування: ${c.name}`}
+                            </Link>
+                        ))}
+                    </div>
                 </Alert>
             )}
 
@@ -395,6 +445,18 @@ export default function CampaignsPage() {
                 <Row className="g-3">
                     {visibleItems.map((c) => {
                         const meta = CAMPAIGN_STATUS_META[c.status];
+                        const myGrade = c.myThesis?.defenseGrade;
+                        const hasGrade =
+                            myGrade !== null && myGrade !== undefined;
+                        const gradeScale = hasGrade
+                            ? getDefenseGradeScale(myGrade)
+                            : null;
+                        const needsSurvey =
+                            user?.role === 'student' &&
+                            c.myThesis?.status === 'defended' &&
+                            hasGrade &&
+                            !c.myThesis.hasSubmittedReview;
+
                         return (
                             <Col key={c.id} md={6} lg={4}>
                                 <Card className="h-100 border-0 shadow-sm">
@@ -413,7 +475,11 @@ export default function CampaignsPage() {
 
                                         <Card.Title className="h6 fw-bold mb-1">
                                             <Link
-                                                to={`/campaigns/${c.id}`}
+                                                to={
+                                                    needsSurvey
+                                                        ? `/campaigns/${c.id}#supervisor-survey`
+                                                        : `/campaigns/${c.id}`
+                                                }
                                                 className="text-decoration-none text-dark stretched-link"
                                             >
                                                 {c.name}
@@ -430,7 +496,7 @@ export default function CampaignsPage() {
                                             <div className="bg-light rounded-2 p-2 px-3 small mb-3">
                                                 {c.myThesis ? (
                                                     <>
-                                                        <div className="d-flex justify-content-between align-items-center mb-1">
+                                                        <div className="d-flex justify-content-between align-items-center mb-1 gap-2">
                                                             <span className="text-muted">
                                                                 Ваш керівник:
                                                             </span>
@@ -456,6 +522,30 @@ export default function CampaignsPage() {
                                                                     .supervisor,
                                                             )}
                                                         </div>
+                                                        {hasGrade && gradeScale && (
+                                                            <div className="d-flex flex-wrap align-items-center gap-2 mt-2 pt-2 border-top">
+                                                                <span className="text-muted">
+                                                                    Оцінка захисту:
+                                                                </span>
+                                                                <Badge
+                                                                    bg={
+                                                                        gradeScale.badgeBg
+                                                                    }
+                                                                >
+                                                                    {myGrade} / 100 ·{' '}
+                                                                    {gradeScale.ects}
+                                                                </Badge>
+                                                                {needsSurvey && (
+                                                                    <Badge
+                                                                        bg="warning"
+                                                                        text="dark"
+                                                                    >
+                                                                        <i className="bi bi-star-fill me-1" />
+                                                                        Опитування відкрито
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </>
                                                 ) : (
                                                     <div className="text-muted">
@@ -517,7 +607,9 @@ export default function CampaignsPage() {
                                                       : 'Графік не задано'}
                                             </span>
                                             <span className="text-primary fw-semibold">
-                                                Відкрити{' '}
+                                                {needsSurvey
+                                                    ? 'Пройти опитування'
+                                                    : 'Відкрити'}{' '}
                                                 <i className="bi bi-arrow-right" />
                                             </span>
                                         </div>

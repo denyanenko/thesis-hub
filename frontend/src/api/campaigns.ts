@@ -13,6 +13,8 @@ export const campaignAnalyticsKey = (id: number) =>
     ['campaigns', id, 'analytics'] as const;
 export const campaignSelectionSessionKey = (id: number) =>
     ['campaigns', id, 'selection-session'] as const;
+export const campaignExportOptionsKey = (id: number) =>
+    ['campaigns', id, 'export-options'] as const;
 
 export type CampaignStatus =
     | 'draft'
@@ -32,6 +34,8 @@ export type ThesisStatus =
     | 'defended'
     | 'failed'
     | 'withdrawn';
+
+export type TopicApprovalStatus = 'none' | 'pending' | 'approved' | 'rejected';
 
 export type SupervisionRequestStatus =
     | 'queued'
@@ -78,11 +82,34 @@ export interface CampaignStatsSummary {
     pendingRequestsCount: number;
 }
 
+export interface CampaignDefenseStats {
+    totalThesesCount: number;
+    readyForDefenseCount: number;
+    defendedCount: number;
+    gradedCount: number;
+    failedCount: number;
+    averageDefenseGrade: number | null;
+    submittedReviewsCount: number;
+    eligibleForReviewCount: number;
+}
+
+export interface SendSupervisorReviewRemindersResponse {
+    sentCount: number;
+    message: string;
+}
+
 export interface CampaignMyThesisSummary {
     id: number;
     status: ThesisStatus;
     titleUk: string | null;
     titleEn: string | null;
+    proposedTitleUk: string | null;
+    proposedTitleEn: string | null;
+    topicApprovalStatus: TopicApprovalStatus;
+    topicStudentComment: string | null;
+    topicReviewComment: string | null;
+    topicSubmittedAt: string | null;
+    topicApprovedAt: string | null;
     defenseGrade?: number | null;
     deadlinesMetPercent?: number | null;
     hasSubmittedReview?: boolean;
@@ -122,6 +149,7 @@ export interface CampaignListItem {
     description: string | null;
     defaultSupervisorQuota: number | null;
     maxActiveRequests: number;
+    requireEnglishTitle: boolean;
     selectionStartsAt: string | null;
     selectionEndsAt: string | null;
     defenseStartsAt: string | null;
@@ -253,6 +281,15 @@ export interface CampaignSupervisorThesisItem {
     status: ThesisStatus;
     titleUk: string | null;
     titleEn: string | null;
+    proposedTitleUk: string | null;
+    proposedTitleEn: string | null;
+    topicApprovalStatus: TopicApprovalStatus;
+    topicStudentComment: string | null;
+    topicReviewComment: string | null;
+    topicSubmittedAt: string | null;
+    topicApprovedAt: string | null;
+    defenseGrade: number | null;
+    deadlinesMetPercent: number | null;
     assignedAt: string;
     defendedAt: string | null;
     student: {
@@ -316,6 +353,7 @@ export interface CampaignWorkspaceResponse {
     myRequests: CampaignSupervisionRequestItem[];
     incomingRequests: CampaignSupervisionRequestItem[];
     requests: CampaignSupervisionRequestItem[];
+    defenseStats: CampaignDefenseStats | null;
     warnings: string[];
 }
 
@@ -397,6 +435,7 @@ export interface CreateCampaignPayload {
     description?: string | null;
     defaultSupervisorQuota?: number | null;
     maxActiveRequests?: number;
+    requireEnglishTitle?: boolean;
     selectionStartsAt?: string | null;
     selectionEndsAt?: string | null;
     defenseStartsAt?: string | null;
@@ -413,10 +452,101 @@ export interface UpdateCampaignPayload {
     description?: string | null;
     defaultSupervisorQuota?: number | null;
     maxActiveRequests?: number;
+    requireEnglishTitle?: boolean;
     selectionStartsAt?: string | null;
     selectionEndsAt?: string | null;
     defenseStartsAt?: string | null;
     defenseEndsAt?: string | null;
+}
+
+export type ExportGroupBy =
+    | 'single'
+    | 'group'
+    | 'department'
+    | 'faculty'
+    | 'supervisor';
+
+export type ExportTopicFilter =
+    | 'all_participants'
+    | 'assigned_only'
+    | 'approved_only'
+    | 'pending_topic';
+
+export type ExportPresetKey = 'order_topics' | 'full_report' | 'custom';
+
+export type ExportColumnKey =
+    | 'index'
+    | 'studentFullName'
+    | 'studentNumber'
+    | 'studentEmail'
+    | 'groupName'
+    | 'degreeLevel'
+    | 'specialty'
+    | 'educationalProgram'
+    | 'departmentName'
+    | 'facultyName'
+    | 'titleUk'
+    | 'titleEn'
+    | 'topicApprovalStatus'
+    | 'thesisStatus'
+    | 'supervisorFullName'
+    | 'supervisorCredentials'
+    | 'supervisorDepartment'
+    | 'supervisorEmail'
+    | 'deadlinesMetPercent'
+    | 'defenseGrade'
+    | 'assignedAt'
+    | 'topicApprovedAt';
+
+export interface CampaignExportOptionsResponse {
+    campaignId: number;
+    campaignName: string;
+    academicYear: string;
+    requireEnglishTitle: boolean;
+    orgUnitType: OrgUnitType;
+    availableGroupBy: Array<{ value: ExportGroupBy; label: string }>;
+    presets: Array<{
+        key: ExportPresetKey;
+        label: string;
+        description: string;
+        columns: ExportColumnKey[];
+    }>;
+    columns: Array<{ key: ExportColumnKey; label: string }>;
+    groups: Array<{
+        id: number;
+        name: string;
+        departmentId: number;
+        departmentName: string;
+    }>;
+    departments: Array<{
+        id: number;
+        name: string;
+        shortName: string | null;
+    }>;
+    counts: {
+        totalParticipants: number;
+        assignedCount: number;
+        approvedTopicsCount: number;
+        pendingTopicsCount: number;
+    };
+}
+
+export interface ExportCampaignXlsxPayload {
+    preset?: ExportPresetKey;
+    groupBy?: ExportGroupBy;
+    topicFilter?: ExportTopicFilter;
+    columns?: ExportColumnKey[];
+    groupIds?: number[];
+    departmentIds?: number[];
+    includeTitleHeader?: boolean;
+    includeSummarySheet?: boolean;
+}
+
+export interface DefenseResultEntryPayload {
+    thesisId: number;
+    status: 'in_progress' | 'ready_for_defense' | 'defended' | 'failed';
+    defenseGrade?: number | null;
+    defendedAt?: string | null;
 }
 
 export async function fetchCampaigns(
@@ -491,6 +621,99 @@ export async function submitMyThesisReview(
         payload,
     );
     return data;
+}
+
+export async function submitMyThesisTopic(
+    campaignId: number,
+    payload: {
+        titleUk: string;
+        titleEn?: string | null;
+        comment?: string | null;
+    },
+): Promise<CampaignWorkspaceResponse> {
+    const { data } = await http.post<CampaignWorkspaceResponse>(
+        `/campaigns/${campaignId}/my-thesis/topic`,
+        payload,
+    );
+    return data;
+}
+
+export async function decideThesisTopic(
+    campaignId: number,
+    thesisId: number,
+    payload: {
+        decision: 'approve' | 'reject';
+        comment?: string | null;
+    },
+): Promise<CampaignWorkspaceResponse> {
+    const { data } = await http.post<CampaignWorkspaceResponse>(
+        `/campaigns/${campaignId}/theses/${thesisId}/topic-decision`,
+        payload,
+    );
+    return data;
+}
+
+export async function updateThesisTopic(
+    campaignId: number,
+    thesisId: number,
+    payload: {
+        titleUk: string;
+        titleEn?: string | null;
+        comment?: string | null;
+    },
+): Promise<CampaignWorkspaceResponse> {
+    const { data } = await http.patch<CampaignWorkspaceResponse>(
+        `/campaigns/${campaignId}/theses/${thesisId}/topic`,
+        payload,
+    );
+    return data;
+}
+
+export async function fetchCampaignExportOptions(
+    campaignId: number,
+): Promise<CampaignExportOptionsResponse> {
+    const { data } = await http.get<CampaignExportOptionsResponse>(
+        `/campaigns/${campaignId}/export/options`,
+    );
+    return data;
+}
+
+export async function exportCampaignXlsx(
+    campaignId: number,
+    payload: ExportCampaignXlsxPayload,
+): Promise<void> {
+    const response = await http.post<Blob>(
+        `/campaigns/${campaignId}/export/xlsx`,
+        payload,
+        { responseType: 'blob' },
+    );
+    const disposition = String(response.headers['content-disposition'] ?? '');
+    let filename = `campaign_${campaignId}.xlsx`;
+    const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+    if (utf8Match?.[1]) {
+        try {
+            filename = decodeURIComponent(utf8Match[1]);
+        } catch {
+            // fallback to default filename
+        }
+    } else {
+        const simpleMatch = /filename="([^"]+)"/i.exec(disposition);
+        if (simpleMatch?.[1]) {
+            filename = simpleMatch[1];
+        }
+    }
+
+    const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
 }
 
 export async function createSupervisionRequest(
@@ -701,6 +924,8 @@ export async function updateCampaignThesis(
         status?: ThesisStatus;
         titleUk?: string | null;
         titleEn?: string | null;
+        defenseGrade?: number | null;
+        defendedAt?: string | null;
         ignoreQuota?: boolean;
     },
 ): Promise<CampaignWorkspaceResponse> {
@@ -717,6 +942,38 @@ export async function removeCampaignThesis(
 ): Promise<CampaignWorkspaceResponse> {
     const { data } = await http.delete<CampaignWorkspaceResponse>(
         `/campaigns/${id}/theses/${thesisId}`,
+    );
+    return data;
+}
+
+export async function batchUpdateDefenseResults(
+    campaignId: number,
+    items: DefenseResultEntryPayload[],
+): Promise<CampaignWorkspaceResponse> {
+    const { data } = await http.patch<CampaignWorkspaceResponse>(
+        `/campaigns/${campaignId}/defense-results`,
+        { items },
+    );
+    return data;
+}
+
+export async function setSupervisorDefenseReadiness(
+    campaignId: number,
+    thesisId: number,
+    readyForDefense: boolean,
+): Promise<CampaignWorkspaceResponse> {
+    const { data } = await http.patch<CampaignWorkspaceResponse>(
+        `/campaigns/${campaignId}/theses/${thesisId}/defense-readiness`,
+        { readyForDefense },
+    );
+    return data;
+}
+
+export async function sendSupervisorReviewReminders(
+    campaignId: number,
+): Promise<SendSupervisorReviewRemindersResponse> {
+    const { data } = await http.post<SendSupervisorReviewRemindersResponse>(
+        `/campaigns/${campaignId}/review-reminders`,
     );
     return data;
 }

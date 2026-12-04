@@ -2,6 +2,7 @@ import type {
     CampaignStatus,
     SupervisionRequestStatus,
     ThesisStatus,
+    TopicApprovalStatus,
 } from '../../api/campaigns';
 import type { DegreeLevel } from '../../api/educationalPrograms';
 
@@ -68,6 +69,33 @@ export const THESIS_STATUS_META: Record<
     withdrawn: { label: 'Знято з участі', badgeBg: 'secondary' },
 };
 
+export const TOPIC_APPROVAL_STATUS_META: Record<
+    TopicApprovalStatus,
+    { label: string; badgeBg: string; badgeText?: string; icon: string }
+> = {
+    none: {
+        label: 'Тему не подано',
+        badgeBg: 'secondary',
+        icon: 'bi-dash-circle',
+    },
+    pending: {
+        label: 'Очікує затвердження',
+        badgeBg: 'warning',
+        badgeText: 'dark',
+        icon: 'bi-hourglass-split',
+    },
+    approved: {
+        label: 'Тему затверджено',
+        badgeBg: 'success',
+        icon: 'bi-patch-check-fill',
+    },
+    rejected: {
+        label: 'Потрібне доопрацювання',
+        badgeBg: 'danger',
+        icon: 'bi-exclamation-triangle-fill',
+    },
+};
+
 export const SUPERVISION_REQUEST_STATUS_META: Record<
     SupervisionRequestStatus,
     { label: string; badgeBg: string; badgeText?: string; icon: string }
@@ -116,6 +144,34 @@ export const DEGREE_LEVEL_PLURAL_LABELS: Record<DegreeLevel, string> = {
     master: 'Магістри',
     phd: 'Аспіранти (PhD)',
 };
+
+export interface DefenseGradeScale {
+    ects: 'A' | 'B' | 'C' | 'D' | 'E' | 'FX';
+    national: string;
+    badgeBg: 'success' | 'primary' | 'info' | 'warning' | 'danger';
+}
+
+/**
+ * Перетворює 100-бальну оцінку захисту у шкалу ЄКТС та національну оцінку КПІ.
+ */
+export function getDefenseGradeScale(grade: number): DefenseGradeScale {
+    if (grade >= 95) {
+        return { ects: 'A', national: 'Відмінно', badgeBg: 'success' };
+    }
+    if (grade >= 85) {
+        return { ects: 'B', national: 'Дуже добре', badgeBg: 'success' };
+    }
+    if (grade >= 75) {
+        return { ects: 'C', national: 'Добре', badgeBg: 'primary' };
+    }
+    if (grade >= 65) {
+        return { ects: 'D', national: 'Задовільно', badgeBg: 'info' };
+    }
+    if (grade >= 60) {
+        return { ects: 'E', national: 'Достатньо', badgeBg: 'warning' };
+    }
+    return { ects: 'FX', national: 'Незадовільно', badgeBg: 'danger' };
+}
 
 /**
  * Формує пропоновану назву кампанії на основі підрозділу, рівня освіти та навчального року.
