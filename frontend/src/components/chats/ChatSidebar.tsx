@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import Badge from 'react-bootstrap/Badge';
 import Button from 'react-bootstrap/Button';
 import Spinner from 'react-bootstrap/Spinner';
+import type { UserRole } from '../../api/auth';
 import type { ChatContextKind, ChatRoomListItem } from '../../api/chats';
 import SearchInput from '../SearchInput';
 
@@ -18,12 +19,41 @@ interface ChatSidebarProps {
     onOpenNotificationSettings: () => void;
 }
 
-const CONTEXT_BADGE: Record<ChatContextKind, { label: string; bg: string; text?: string }> = {
+interface RoomBadgeMeta {
+    label: string;
+    bg: string;
+    text?: string;
+}
+
+const CONTEXT_BADGE: Record<ChatContextKind, RoomBadgeMeta> = {
     supervision_request: { label: 'Заявка', bg: 'warning-subtle', text: 'warning-emphasis' },
     thesis_supervision: { label: 'КР', bg: 'primary-subtle', text: 'primary' },
     supervisor_group: { label: 'Група', bg: 'info-subtle', text: 'info-emphasis' },
     admin_direct: { label: 'Адмін', bg: 'secondary-subtle', text: 'secondary' },
 };
+
+const PEER_ROLE_BADGE: Record<UserRole, RoomBadgeMeta> = {
+    student: { label: 'Студент', bg: 'primary-subtle', text: 'primary' },
+    supervisor: { label: 'Керівник', bg: 'info-subtle', text: 'info-emphasis' },
+    admin: { label: 'Адмін', bg: 'secondary-subtle', text: 'secondary' },
+};
+
+function getRoomBadge(room: ChatRoomListItem): RoomBadgeMeta {
+    if (room.contextKind === 'admin_direct' && room.peer) {
+        return PEER_ROLE_BADGE[room.peer.role];
+    }
+    return CONTEXT_BADGE[room.contextKind];
+}
+
+function getRoomAvatarClass(room: ChatRoomListItem): string {
+    if (room.roomType === 'supervisor_group') return 'bg-info-subtle text-info-emphasis';
+    if (room.peer?.role === 'admin') return 'bg-secondary-subtle text-secondary';
+    if (room.peer?.role === 'supervisor') return 'bg-info-subtle text-info-emphasis';
+    if (room.peer?.role === 'student') return 'bg-primary-subtle text-primary';
+    return room.roomType === 'admin_direct'
+        ? 'bg-secondary-subtle text-secondary'
+        : 'bg-primary-subtle text-primary';
+}
 
 function formatRoomTime(iso: string | null): string {
     if (!iso) return '';
@@ -64,9 +94,10 @@ function formatRoomTime(iso: string | null): string {
 
 function getRoomIcon(room: ChatRoomListItem): string {
     if (room.roomType === 'supervisor_group') return 'bi-people-fill';
-    if (room.roomType === 'admin_direct') return 'bi-shield-check';
+    if (room.peer?.role === 'admin') return 'bi-shield-check';
     if (room.peer?.role === 'supervisor') return 'bi-person-badge';
-    return 'bi-mortarboard';
+    if (room.peer?.role === 'student') return 'bi-mortarboard';
+    return room.roomType === 'admin_direct' ? 'bi-shield-check' : 'bi-mortarboard';
 }
 
 export default function ChatSidebar({
@@ -97,6 +128,7 @@ export default function ChatSidebar({
             if (!needle) return true;
             const haystack = [
                 room.title,
+                getRoomBadge(room).label,
                 room.subtitle ?? '',
                 room.campaignName ?? '',
                 room.lastMessage?.content ?? '',
@@ -211,7 +243,8 @@ export default function ChatSidebar({
                 ) : (
                     filteredRooms.map((room) => {
                         const isActive = room.id === activeRoomId;
-                        const ctxBadge = CONTEXT_BADGE[room.contextKind];
+                        const roomBadge = getRoomBadge(room);
+                        const metaText = room.campaignName ?? room.subtitle;
                         const timeLabel = formatRoomTime(room.lastMessageAt ?? room.createdAt);
 
                         return (
@@ -224,13 +257,7 @@ export default function ChatSidebar({
                                 }`}
                             >
                                 <div
-                                    className={`chat-room-avatar flex-shrink-0 d-flex align-items-center justify-content-center rounded-circle ${
-                                        room.roomType === 'supervisor_group'
-                                            ? 'bg-info-subtle text-info-emphasis'
-                                            : room.roomType === 'admin_direct'
-                                              ? 'bg-secondary-subtle text-secondary'
-                                              : 'bg-primary-subtle text-primary'
-                                    }`}
+                                    className={`chat-room-avatar flex-shrink-0 d-flex align-items-center justify-content-center rounded-circle ${getRoomAvatarClass(room)}`}
                                 >
                                     <i className={`bi ${getRoomIcon(room)}`} />
                                 </div>
@@ -250,12 +277,12 @@ export default function ChatSidebar({
 
                                     <div className="d-flex align-items-center gap-1 my-1 flex-wrap">
                                         <Badge
-                                            bg={ctxBadge.bg}
-                                            text={ctxBadge.text}
+                                            bg={roomBadge.bg}
+                                            text={roomBadge.text}
                                             className="fw-normal"
                                             style={{ fontSize: '0.68rem' }}
                                         >
-                                            {ctxBadge.label}
+                                            {roomBadge.label}
                                         </Badge>
                                         {!room.canSend && (
                                             <i
@@ -271,12 +298,12 @@ export default function ChatSidebar({
                                                 title="Сповіщення для цього чату вимкнено"
                                             />
                                         )}
-                                        {room.campaignName && (
+                                        {metaText && (
                                             <span
                                                 className="text-muted text-truncate"
                                                 style={{ fontSize: '0.72rem' }}
                                             >
-                                                {room.campaignName}
+                                                {metaText}
                                             </span>
                                         )}
                                     </div>

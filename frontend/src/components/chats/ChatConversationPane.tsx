@@ -29,6 +29,7 @@ import {
 import { ApiError } from '../../api/client';
 import { useAuth } from '../../auth/useAuth';
 import { useChatRealtime } from '../../chats/ChatRealtimeContext';
+import ChatMessageText from './ChatMessageText';
 import ChatParticipantsModal from './ChatParticipantsModal';
 
 interface ChatConversationPaneProps {
@@ -895,7 +896,7 @@ export default function ChatConversationPane({
                                                 </div>
                                             )}
                                             <div className="chat-bubble-text text-break">
-                                                {msg.content}
+                                                <ChatMessageText content={msg.content} />
                                             </div>
                                             <div
                                                 className={`chat-bubble-meta text-end mt-1 ${
