@@ -23,8 +23,10 @@ import {
   supervisors,
   theses,
   thesisCampaigns,
+  thesisReviewSubmissions,
   users,
 } from '../database/schema.js';
+import { DeadlinesService } from '../deadlines/deadlines.service.js';
 import type { DegreeLevel } from '../educational-programs/educational-programs.types.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { OrgScopeService } from '../org-units/org-scope.service.js';
@@ -77,6 +79,13 @@ import type { UpdateThesisDto } from './dto/update-thesis.dto.js';
 import type { UpsertCampaignSupervisorDto } from './dto/upsert-campaign-supervisor.dto.js';
 import type { UpsertStudentOverrideDto } from './dto/upsert-student-override.dto.js';
 
+const APPROVED_TOPIC_STAGE_STATUSES = new Set([
+  'topic_approved',
+  'in_progress',
+  'ready_for_defense',
+  'defended',
+]);
+
 @Injectable()
 export class CampaignsService {
   constructor(
@@ -84,6 +93,7 @@ export class CampaignsService {
     private readonly scopeService: OrgScopeService,
     @Optional() private readonly chatsService?: ChatsService,
     @Optional() private readonly notificationsService?: NotificationsService,
+    @Optional() private readonly deadlinesService?: DeadlinesService,
   ) {}
 
   async getCatalog(actorUserId: number): Promise<CampaignCatalogResponse> {
@@ -546,6 +556,7 @@ export class CampaignsService {
                   ? dto.defaultSupervisorQuota
                   : null,
               maxActiveRequests: dto.maxActiveRequests ?? 3,
+              requireEnglishTitle: dto.requireEnglishTitle ?? true,
               selectionStartsAt: dto.selectionStartsAt ?? null,
               selectionEndsAt: dto.selectionEndsAt ?? null,
               defenseStartsAt: dto.defenseStartsAt ?? null,
@@ -665,6 +676,9 @@ export class CampaignsService {
     if (dto.maxActiveRequests !== undefined) {
       patch.maxActiveRequests = dto.maxActiveRequests;
     }
+    if (dto.requireEnglishTitle !== undefined) {
+      patch.requireEnglishTitle = dto.requireEnglishTitle;
+    }
     if (dto.selectionStartsAt !== undefined) {
       patch.selectionStartsAt = dto.selectionStartsAt;
     }
@@ -677,6 +691,10 @@ export class CampaignsService {
     if (dto.defenseEndsAt !== undefined) {
       patch.defenseEndsAt = dto.defenseEndsAt;
     }
+
+    const selectionEndsChanged =
+      dto.selectionEndsAt !== undefined &&
+      dto.selectionEndsAt !== campaign.selectionEndsAt;
 
     let cascadeResult: QueueCascadeResult | null = null;
 
@@ -711,6 +729,10 @@ export class CampaignsService {
       }
     }
 
+    if (selectionEndsChanged && this.deadlinesService) {
+      await this.deadlinesService.recalculateCampaignThesesStats(campaign.id);
+    }
+
     await this.dispatchQueueCascadeNotifications(campaign.id, cascadeResult);
 
     return this.getWorkspace(campaign.id, actorUserId, 'admin');
@@ -741,7 +763,35 @@ export class CampaignsService {
 
     await this.chatsService?.onCampaignStatusChanged(campaign.id);
 
-    return this.getWorkspace(campaign.id, actorUserId, 'admin');
+    const workspace = await this.getWorkspace(campaign.id, actorUserId, 'admin');
+
+    if (this.notificationsService && dto.status !== 'draft') {
+      const recipientIds = new Set<number>();
+      for (const student of workspace.participants) {
+        if (student.accountStatus !== 'deactivated') {
+          recipientIds.add(student.userId);
+        }
+      }
+      for (const supervisor of workspace.supervisors) {
+        if (
+          supervisor.accountStatus !== 'deactivated' &&
+          (supervisor.isParticipating || supervisor.assignedCount > 0)
+        ) {
+          recipientIds.add(supervisor.userId);
+        }
+      }
+      recipientIds.delete(actorUserId);
+
+      await this.notificationsService.notifyCampaignStatusChanged({
+        campaignId: campaign.id,
+        campaignName: workspace.campaign.name,
+        prevStatus: campaign.status,
+        nextStatus: dto.status,
+        recipientUserIds: Array.from(recipientIds),
+      });
+    }
+
+    return workspace;
   }
 
   async remove(actorUserId: number, campaignId: number): Promise<void> {
@@ -1528,20 +1578,25 @@ export class CampaignsService {
 
     const nowIso = new Date().toISOString();
     let cascadeResult: QueueCascadeResult | null = null;
+    let createdThesisId: number | null = null;
 
     try {
       await this.db.transaction(async (tx) => {
         await acquireCampaignQueueLock(tx, campaign.id);
 
-        await tx.insert(theses).values({
-          campaignId: campaign.id,
-          studentUserId: participant.userId,
-          supervisorUserId: supervisor.userId,
-          groupId: participant.groupId,
-          status: 'assigned',
-          titleUk: dto.titleUk ?? null,
-          titleEn: dto.titleEn ?? null,
-        });
+        const [inserted] = await tx
+          .insert(theses)
+          .values({
+            campaignId: campaign.id,
+            studentUserId: participant.userId,
+            supervisorUserId: supervisor.userId,
+            groupId: participant.groupId,
+            status: 'assigned',
+            titleUk: dto.titleUk ?? null,
+            titleEn: dto.titleEn ?? null,
+          })
+          .returning({ id: theses.id });
+        createdThesisId = inserted?.id ?? null;
 
         await expireStudentActiveRequests(
           tx,
@@ -1562,6 +1617,12 @@ export class CampaignsService {
       });
     } catch (err) {
       mapCampaignPgError(err);
+    }
+
+    if (createdThesisId !== null && this.deadlinesService) {
+      await this.deadlinesService.recalculateThesisDeadlinesStats([
+        createdThesisId,
+      ]);
     }
 
     await this.chatsService?.onThesisAssigned(
@@ -1656,6 +1717,49 @@ export class CampaignsService {
     if (dto.titleUk !== undefined) patch.titleUk = dto.titleUk;
     if (dto.titleEn !== undefined) patch.titleEn = dto.titleEn;
 
+    const nextStatus = dto.status ?? existing.status;
+    if (nextStatus !== 'defended') {
+      if (
+        (dto.defenseGrade !== undefined && dto.defenseGrade !== null) ||
+        (dto.defendedAt !== undefined && dto.defendedAt !== null)
+      ) {
+        throw new BadRequestException(
+          'Оцінку та дату захисту можна вказувати лише для роботи зі статусом «Захищено»',
+        );
+      }
+      if (existing.defenseGrade !== null) {
+        patch.defenseGrade = null;
+      }
+      if (existing.defendedAt !== null) {
+        patch.defendedAt = null;
+      }
+    } else {
+      if (dto.defenseGrade !== undefined) {
+        patch.defenseGrade = dto.defenseGrade;
+      }
+      if (dto.defendedAt !== undefined) {
+        patch.defendedAt = dto.defendedAt;
+      }
+    }
+
+    const nextTitleUk =
+      dto.titleUk !== undefined ? dto.titleUk : existing.titleUk;
+    const shouldMarkTopicApproved =
+      existing.topicApprovalStatus !== 'approved' &&
+      Boolean(nextTitleUk) &&
+      ((dto.titleUk !== undefined && dto.titleUk !== null) ||
+        (dto.status !== undefined &&
+          APPROVED_TOPIC_STAGE_STATUSES.has(dto.status)));
+
+    let topicApprovedAtIso: string | null = null;
+    if (shouldMarkTopicApproved) {
+      topicApprovedAtIso = new Date().toISOString();
+      patch.topicApprovalStatus = 'approved';
+      patch.topicApprovedAt = topicApprovedAtIso;
+      patch.proposedTitleUk = null;
+      patch.proposedTitleEn = null;
+    }
+
     if (Object.keys(patch).length > 0) {
       const supervisorChanged = patch.supervisorUserId !== undefined;
       const statusChanged =
@@ -1701,6 +1805,23 @@ export class CampaignsService {
         mapCampaignPgError(err);
       }
 
+      if (
+        shouldMarkTopicApproved &&
+        topicApprovedAtIso !== null &&
+        this.deadlinesService
+      ) {
+        await this.deadlinesService.syncTopicApprovalDeadlinesForThesis({
+          thesisId: existing.id,
+          campaignId: campaign.id,
+          studentUserId: existing.studentUserId,
+          groupId: existing.groupId,
+          supervisorUserId: patch.supervisorUserId ?? existing.supervisorUserId,
+          submittedAt: existing.topicSubmittedAt ?? topicApprovedAtIso,
+          approvedAt: topicApprovedAtIso,
+          reviewerUserId: actorUserId,
+        });
+      }
+
       if (patch.supervisorUserId !== undefined || patch.status !== undefined) {
         await this.chatsService?.onThesisUpdated({
           campaignId: campaign.id,
@@ -1725,12 +1846,49 @@ export class CampaignsService {
           });
         }
 
-        if (statusChanged || titleChanged) {
+        const effectiveGrade =
+          patch.defenseGrade !== undefined
+            ? patch.defenseGrade
+            : existing.defenseGrade;
+        const gradeAssignedOrUpdated =
+          nextStatus === 'defended' &&
+          effectiveGrade !== null &&
+          (effectiveGrade !== existing.defenseGrade ||
+            (statusChanged && existing.status !== 'defended'));
+
+        if (gradeAssignedOrUpdated && effectiveGrade !== null) {
+          const [submittedRow] = await this.db
+            .select({ thesisId: thesisReviewSubmissions.thesisId })
+            .from(thesisReviewSubmissions)
+            .where(eq(thesisReviewSubmissions.thesisId, existing.id))
+            .limit(1);
+
+          await this.notificationsService.notifyDefenseGraded({
+            campaignId: campaign.id,
+            studentUserId: existing.studentUserId,
+            supervisorUserId:
+              patch.supervisorUserId ?? existing.supervisorUserId,
+            defenseGrade: effectiveGrade,
+            isUpdate: existing.defenseGrade !== null,
+            hasSubmittedReview: Boolean(submittedRow),
+          });
+
+          if (titleChanged) {
+            await this.notificationsService.notifyThesisStatusUpdated({
+              campaignId: campaign.id,
+              studentUserId: existing.studentUserId,
+              prevStatus: nextStatus,
+              nextStatus,
+              titleChanged: true,
+              nextTitleUk: patch.titleUk ?? existing.titleUk,
+            });
+          }
+        } else if (statusChanged || titleChanged) {
           await this.notificationsService.notifyThesisStatusUpdated({
             campaignId: campaign.id,
             studentUserId: existing.studentUserId,
             prevStatus: existing.status,
-            nextStatus: patch.status ?? existing.status,
+            nextStatus,
             titleChanged,
             nextTitleUk: patch.titleUk ?? existing.titleUk,
           });
@@ -1826,7 +1984,7 @@ export class CampaignsService {
     return campaign;
   }
 
-  private async assertAdminCanManageCampaign(
+  async assertAdminCanManageCampaign(
     actorUserId: number,
     campaignId: number,
   ): Promise<CampaignRow> {

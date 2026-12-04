@@ -12,23 +12,37 @@ import {
   Put,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { Auth } from '../auth/decorators/auth.decorator.js';
 import type { JwtPayload } from '../auth/auth.service.js';
 import { CampaignAnalyticsService } from './campaign-analytics.service.js';
+import { CampaignDefenseService } from './campaign-defense.service.js';
+import { CampaignExportService } from './campaign-export.service.js';
 import { CampaignRequestsService } from './campaign-requests.service.js';
+import { CampaignTopicsService } from './campaign-topics.service.js';
 import { CampaignsService } from './campaigns.service.js';
 import { AssignThesisDto } from './dto/assign-thesis.dto.js';
 import { CreateCampaignDto } from './dto/create-campaign.dto.js';
 import { CreateSupervisionRequestDto } from './dto/create-supervision-request.dto.js';
 import { DecideSupervisionRequestDto } from './dto/decide-supervision-request.dto.js';
+import {
+  BatchUpdateDefenseResultsDto,
+  UpdateSupervisorDefenseReadinessDto,
+} from './dto/defense-results.dto.js';
+import { ExportCampaignXlsxDto } from './dto/export-campaign.dto.js';
 import { ListCampaignsQueryDto } from './dto/list-campaigns-query.dto.js';
 import { ManageCampaignGroupsDto } from './dto/manage-campaign-groups.dto.js';
 import { ReorderSupervisionRequestsDto } from './dto/reorder-supervision-requests.dto.js';
 import { SaveSelectionSessionDto } from './dto/save-selection-session.dto.js';
 import { SubmitSupervisorReviewDto } from './dto/submit-supervisor-review.dto.js';
+import {
+  DecideThesisTopicDto,
+  SubmitThesisTopicDto,
+  UpdateThesisTopicDto,
+} from './dto/topic-workflow.dto.js';
 import { UpdateCampaignStatusDto } from './dto/update-campaign-status.dto.js';
 import { UpdateCampaignDto } from './dto/update-campaign.dto.js';
 import { UpdateMySupervisorQuotaDto } from './dto/update-my-supervisor-quota.dto.js';
@@ -46,6 +60,9 @@ export class CampaignsController {
     private readonly campaignsService: CampaignsService,
     private readonly campaignRequestsService: CampaignRequestsService,
     private readonly campaignAnalyticsService: CampaignAnalyticsService,
+    private readonly campaignTopicsService: CampaignTopicsService,
+    private readonly campaignDefenseService: CampaignDefenseService,
+    private readonly campaignExportService: CampaignExportService,
   ) {}
 
   @Get()
@@ -92,7 +109,7 @@ export class CampaignsController {
 
   @Get(':id/analytics')
   @ApiOperation({
-    summary: 'Отримати агреговані обʼєктивні показники керівників (C1–C11) для підбору TOPSIS',
+    summary: 'Отримати агреговані обʼєктивні показники керівників для підбору TOPSIS',
   })
   getAnalytics(
     @Req() req: AuthenticatedRequest,
@@ -137,7 +154,8 @@ export class CampaignsController {
   @Post(':id/my-thesis/review')
   @Auth('student')
   @ApiOperation({
-    summary: 'Залишити анонімний відгук про наукового керівника після захисту роботи',
+    summary:
+      'Залишити анонімний відгук про наукового керівника після виставлення оцінки захисту',
     description:
       'Оцінки зберігаються без жодного звʼязку зі студентом або роботою; факт голосування фіксується окремо для захисту від повторного подання.',
   })
@@ -151,6 +169,157 @@ export class CampaignsController {
       req.user.sub,
       dto,
     );
+  }
+
+  @Patch(':id/defense-results')
+  @Auth('admin')
+  @ApiOperation({
+    summary:
+      'Пакетно зберегти статуси захисту, підсумкові оцінки (0–100) та дати захисту кваліфікаційних робіт',
+  })
+  batchUpdateDefenseResults(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: BatchUpdateDefenseResultsDto,
+  ) {
+    return this.campaignDefenseService.batchUpdateDefenseResults(
+      req.user.sub,
+      id,
+      dto,
+    );
+  }
+
+  @Patch(':id/theses/:thesisId/defense-readiness')
+  @Auth('supervisor')
+  @ApiOperation({
+    summary:
+      'Позначити або зняти позначку «Допущено до захисту» для підопічного студента',
+  })
+  setSupervisorDefenseReadiness(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('thesisId', ParseIntPipe) thesisId: number,
+    @Body() dto: UpdateSupervisorDefenseReadinessDto,
+  ) {
+    return this.campaignDefenseService.setSupervisorDefenseReadiness(
+      req.user.sub,
+      id,
+      thesisId,
+      dto,
+    );
+  }
+
+  @Post(':id/review-reminders')
+  @Auth('admin')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Надіслати анонімне нагадування про опитування керівників студентам з виставленою оцінкою, які ще не голосували',
+  })
+  sendSupervisorReviewReminders(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.campaignDefenseService.sendSupervisorReviewReminders(
+      req.user.sub,
+      id,
+    );
+  }
+
+  @Post(':id/my-thesis/topic')
+  @Auth('student')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Подати тему роботи (укр. та англ.) на затвердження науковому керівнику',
+  })
+  submitMyTopic(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SubmitThesisTopicDto,
+  ) {
+    return this.campaignTopicsService.submitMyTopic(req.user.sub, id, dto);
+  }
+
+  @Post(':id/theses/:thesisId/topic-decision')
+  @Auth('supervisor')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Затвердити або повернути на доопрацювання подану студентом тему роботи',
+  })
+  decideThesisTopic(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('thesisId', ParseIntPipe) thesisId: number,
+    @Body() dto: DecideThesisTopicDto,
+  ) {
+    return this.campaignTopicsService.decideTopic(
+      req.user.sub,
+      id,
+      thesisId,
+      dto,
+    );
+  }
+
+  @Patch(':id/theses/:thesisId/topic')
+  @Auth('supervisor', 'admin')
+  @ApiOperation({
+    summary: 'Оновити та затвердити тему кваліфікаційної роботи напряму (керівник або адміністратор)',
+  })
+  updateThesisTopic(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('thesisId', ParseIntPipe) thesisId: number,
+    @Body() dto: UpdateThesisTopicDto,
+  ) {
+    return this.campaignTopicsService.updateTopicDirectly(
+      req.user.sub,
+      req.user.role,
+      id,
+      thesisId,
+      dto,
+    );
+  }
+
+  @Get(':id/export/options')
+  @Auth('admin')
+  @ApiOperation({
+    summary: 'Отримати доступні параметри, шаблони та рівні розбиття для експорту кампанії в Excel',
+  })
+  getExportOptions(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.campaignExportService.getExportOptions(req.user.sub, id);
+  }
+
+  @Post(':id/export/xlsx')
+  @Auth('admin')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Згенерувати та завантажити Excel-файл (.xlsx) відомості кампанії за обраними налаштуваннями',
+  })
+  async exportCampaignXlsx(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ExportCampaignXlsxDto,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.campaignExportService.generateXlsx(
+      req.user.sub,
+      id,
+      dto,
+    );
+    const encoded = encodeURIComponent(filename);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="campaign_${id}.xlsx"; filename*=UTF-8''${encoded}`,
+    );
+    res.setHeader('Content-Length', buffer.length);
+    res.send(buffer);
   }
 
   @Post(':id/requests')
@@ -421,7 +590,7 @@ export class CampaignsController {
   @Patch(':id/theses/:thesisId')
   @Auth('admin')
   @ApiOperation({
-    summary: 'Оновити керівника, тему або статус кваліфікаційної роботи',
+    summary: 'Оновити керівника, тему, статус або оцінку захисту кваліфікаційної роботи',
   })
   updateThesis(
     @Req() req: AuthenticatedRequest,

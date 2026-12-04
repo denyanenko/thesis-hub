@@ -117,6 +117,14 @@ export class CreateCampaignDto {
   @Max(20, { message: 'Ліміт заявок не може перевищувати 20' })
   maxActiveRequests?: number;
 
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Обов’язковість перекладу теми роботи англійською мовою',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'Поле обов’язковості перекладу теми має бути булевим значенням' })
+  requireEnglishTitle?: boolean;
+
   @ApiPropertyOptional({ example: '2025-09-15T00:00:00.000Z', nullable: true })
   @IsOptional()
   @Transform(trimOrNull)

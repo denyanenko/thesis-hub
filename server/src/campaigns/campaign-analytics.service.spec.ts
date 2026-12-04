@@ -55,6 +55,7 @@ describe('CampaignAnalyticsService', () => {
     myThesis: {
       id: 77,
       status: 'defended',
+      defenseGrade: 95,
       supervisor: { userId: 101 },
     },
   } as unknown as CampaignWorkspaceResponse;
@@ -198,7 +199,30 @@ describe('CampaignAnalyticsService', () => {
   it('rejects review when thesis is not defended', async () => {
     vi.mocked(campaignsService.getWorkspace).mockResolvedValueOnce({
       ...baseWorkspace,
-      myThesis: { id: 77, status: 'in_progress', supervisor: { userId: 101 } },
+      myThesis: {
+        id: 77,
+        status: 'in_progress',
+        defenseGrade: null,
+        supervisor: { userId: 101 },
+      },
+    } as unknown as CampaignWorkspaceResponse);
+
+    await expect(
+      service.submitMyThesisReview(10, 50, {
+        scores: [{ criterionId: 1, score: 5 }],
+      }),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('rejects review when thesis is defended but defenseGrade is not set yet', async () => {
+    vi.mocked(campaignsService.getWorkspace).mockResolvedValueOnce({
+      ...baseWorkspace,
+      myThesis: {
+        id: 77,
+        status: 'defended',
+        defenseGrade: null,
+        supervisor: { userId: 101 },
+      },
     } as unknown as CampaignWorkspaceResponse);
 
     await expect(

@@ -50,6 +50,7 @@ function createDbMock() {
         insertedValues.push(vals);
         return builder;
       }),
+      returning: vi.fn(() => Promise.resolve([{ id: 1 }])),
       then: (
         onFulfilled: (v: unknown) => unknown,
         onRejected?: (e: unknown) => unknown,
@@ -169,6 +170,7 @@ function makeWorkspace(
       description: null,
       defaultSupervisorQuota: 5,
       maxActiveRequests: 2,
+      requireEnglishTitle: true,
       selectionStartsAt: null,
       selectionEndsAt: null,
       defenseStartsAt: null,

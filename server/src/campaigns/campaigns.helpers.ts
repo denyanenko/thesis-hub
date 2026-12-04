@@ -254,9 +254,24 @@ export function mapCampaignPgError(
         'Неможливо прив’язати кампанію до неактивного підрозділу',
       );
     }
+    if (message.includes('without defense grade')) {
+      throw new ConflictException(
+        'Опитування про наукового керівника відкриється одразу після виставлення підсумкової оцінки захисту',
+      );
+    }
     if (message.includes('Cannot submit supervisor review')) {
       throw new ConflictException(
         'Залишити анонімний відгук про керівника можна лише після захисту кваліфікаційної роботи',
+      );
+    }
+    if (message.includes('chk_theses_defense_grade_requires_defended')) {
+      throw new BadRequestException(
+        'Оцінку захисту можна вказати лише для роботи зі статусом «Захищено»',
+      );
+    }
+    if (message.includes('chk_theses_defense_grade_range')) {
+      throw new BadRequestException(
+        'Оцінка захисту має бути в межах від 0 до 100',
       );
     }
     throw new BadRequestException(

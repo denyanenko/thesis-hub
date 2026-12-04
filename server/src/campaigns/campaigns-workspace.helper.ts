@@ -28,6 +28,7 @@ import {
   type OrgUnitCompact,
 } from './campaigns.helpers.js';
 import type {
+  CampaignDefenseStats,
   CampaignGroupItem,
   CampaignListItem,
   CampaignMySupervisorSummary,
@@ -52,6 +53,7 @@ export interface CampaignRow {
   description: string | null;
   defaultSupervisorQuota: number | null;
   maxActiveRequests: number;
+  requireEnglishTitle: boolean;
   selectionStartsAt: string | null;
   selectionEndsAt: string | null;
   defenseStartsAt: string | null;
@@ -337,6 +339,13 @@ export async function buildCampaignWorkspace(
       status: thesis.status,
       titleUk: thesis.titleUk,
       titleEn: thesis.titleEn,
+      topicApprovalStatus: thesis.topicApprovalStatus,
+      proposedTitleUk: thesis.proposedTitleUk ?? null,
+      proposedTitleEn: thesis.proposedTitleEn ?? null,
+      topicStudentComment: thesis.topicStudentComment ?? null,
+      topicReviewComment: thesis.topicReviewComment ?? null,
+      topicSubmittedAt: thesis.topicSubmittedAt ?? null,
+      topicApprovedAt: thesis.topicApprovedAt ?? null,
       defenseGrade: thesis.defenseGrade ?? null,
       deadlinesMetPercent: thesis.deadlinesMetPercent ?? null,
       assignedAt: thesis.assignedAt,
@@ -658,6 +667,15 @@ export async function buildCampaignWorkspace(
             status: p.thesis!.status,
             titleUk: p.thesis!.titleUk,
             titleEn: p.thesis!.titleEn,
+            topicApprovalStatus: p.thesis!.topicApprovalStatus,
+            proposedTitleUk: p.thesis!.proposedTitleUk,
+            proposedTitleEn: p.thesis!.proposedTitleEn,
+            topicStudentComment: p.thesis!.topicStudentComment,
+            topicReviewComment: p.thesis!.topicReviewComment,
+            topicSubmittedAt: p.thesis!.topicSubmittedAt,
+            topicApprovedAt: p.thesis!.topicApprovedAt,
+            defenseGrade: p.thesis!.defenseGrade ?? null,
+            deadlinesMetPercent: p.thesis!.deadlinesMetPercent ?? null,
             assignedAt: p.thesis!.assignedAt,
             defendedAt: p.thesis!.defendedAt,
             student: {
@@ -730,6 +748,7 @@ export async function buildCampaignWorkspace(
     description: campaign.description,
     defaultSupervisorQuota: campaign.defaultSupervisorQuota,
     maxActiveRequests: campaign.maxActiveRequests,
+    requireEnglishTitle: campaign.requireEnglishTitle,
     selectionStartsAt: campaign.selectionStartsAt,
     selectionEndsAt: campaign.selectionEndsAt,
     defenseStartsAt: campaign.defenseStartsAt,
@@ -749,6 +768,50 @@ export async function buildCampaignWorkspace(
       requestRows.length === 0,
   };
 
+  let defenseStats: CampaignDefenseStats | null = null;
+  if (viewerRole === 'admin') {
+    const activeTheses = thesisRows.filter((t) => t.status !== 'withdrawn');
+    const defendedTheses = activeTheses.filter((t) => t.status === 'defended');
+    const gradedTheses = defendedTheses.filter(
+      (t) => t.defenseGrade !== null && t.defenseGrade !== undefined,
+    );
+    const readyForDefenseCount = activeTheses.filter(
+      (t) => t.status === 'ready_for_defense',
+    ).length;
+    const failedCount = activeTheses.filter(
+      (t) => t.status === 'failed',
+    ).length;
+    const averageDefenseGrade =
+      gradedTheses.length > 0
+        ? Math.round(
+            (gradedTheses.reduce((sum, t) => sum + Number(t.defenseGrade), 0) /
+              gradedTheses.length) *
+              10,
+          ) / 10
+        : null;
+
+    let submittedReviewsCount = 0;
+    const defendedThesisIds = defendedTheses.map((t) => t.id);
+    if (defendedThesisIds.length > 0) {
+      const submittedRows = await db
+        .select({ thesisId: thesisReviewSubmissions.thesisId })
+        .from(thesisReviewSubmissions)
+        .where(inArray(thesisReviewSubmissions.thesisId, defendedThesisIds));
+      submittedReviewsCount = submittedRows.length;
+    }
+
+    defenseStats = {
+      totalThesesCount: activeTheses.length,
+      readyForDefenseCount,
+      defendedCount: defendedTheses.length,
+      gradedCount: gradedTheses.length,
+      failedCount,
+      averageDefenseGrade,
+      submittedReviewsCount,
+      eligibleForReviewCount: gradedTheses.length,
+    };
+  }
+
   const uiMode = computeWorkspaceUiMode(viewerRole, campaign.status, myThesis);
 
   const visibleSupervisors =
@@ -764,6 +827,7 @@ export async function buildCampaignWorkspace(
     supervisors: visibleSupervisors,
     participants: viewerRole === 'admin' ? participants : [],
     excludedStudents: viewerRole === 'admin' ? excludedStudents : [],
+    defenseStats,
     myThesis,
     mySupervisor: mySupervisorSummary,
     mySupervisedTheses,
@@ -955,6 +1019,22 @@ export async function hydrateCampaignListItems(
     thesesByCampaign.set(t.campaignId, list);
   }
 
+  const submittedReviewThesisIds = new Set<number>();
+  if (viewerRole === 'student') {
+    const ownDefendedIds = allTheses
+      .filter((t) => t.studentUserId === viewerUserId && t.status === 'defended')
+      .map((t) => t.id);
+    if (ownDefendedIds.length > 0) {
+      const subRows = await db
+        .select({ thesisId: thesisReviewSubmissions.thesisId })
+        .from(thesisReviewSubmissions)
+        .where(inArray(thesisReviewSubmissions.thesisId, ownDefendedIds));
+      for (const sr of subRows) {
+        submittedReviewThesisIds.add(sr.thesisId);
+      }
+    }
+  }
+
   const requestStatsByCampaign = new Map<
     number,
     { total: number; pending: number }
@@ -1053,8 +1133,19 @@ export async function hydrateCampaignListItems(
           status: ownThesis.status,
           titleUk: ownThesis.titleUk,
           titleEn: ownThesis.titleEn,
+          topicApprovalStatus: ownThesis.topicApprovalStatus,
+          proposedTitleUk: ownThesis.proposedTitleUk ?? null,
+          proposedTitleEn: ownThesis.proposedTitleEn ?? null,
+          topicStudentComment: ownThesis.topicStudentComment ?? null,
+          topicReviewComment: ownThesis.topicReviewComment ?? null,
+          topicSubmittedAt: ownThesis.topicSubmittedAt ?? null,
+          topicApprovedAt: ownThesis.topicApprovedAt ?? null,
           defenseGrade: ownThesis.defenseGrade ?? null,
           deadlinesMetPercent: ownThesis.deadlinesMetPercent ?? null,
+          hasSubmittedReview:
+            ownThesis.status === 'defended'
+              ? submittedReviewThesisIds.has(ownThesis.id)
+              : undefined,
           assignedAt: ownThesis.assignedAt,
           defendedAt: ownThesis.defendedAt,
           supervisor: {
@@ -1171,6 +1262,7 @@ export async function hydrateCampaignListItems(
       description: c.description,
       defaultSupervisorQuota: c.defaultSupervisorQuota,
       maxActiveRequests: c.maxActiveRequests,
+      requireEnglishTitle: c.requireEnglishTitle,
       selectionStartsAt: c.selectionStartsAt,
       selectionEndsAt: c.selectionEndsAt,
       defenseStartsAt: c.defenseStartsAt,

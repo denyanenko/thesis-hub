@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsDateString,
   IsInt,
   IsNotEmpty,
@@ -56,6 +57,13 @@ export class UpdateCampaignDto {
   @Min(1, { message: 'Ліміт заявок має бути не менше 1' })
   @Max(20, { message: 'Ліміт заявок не може перевищувати 20' })
   maxActiveRequests?: number;
+
+  @ApiPropertyOptional({
+    description: 'Обов’язковість перекладу теми роботи англійською мовою',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'Поле обов’язковості перекладу теми має бути булевим значенням' })
+  requireEnglishTitle?: boolean;
 
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()

@@ -392,6 +392,12 @@ export class CampaignAnalyticsService {
       );
     }
 
+    if (myThesis.defenseGrade === null || myThesis.defenseGrade === undefined) {
+      throw new ConflictException(
+        'Опитування про наукового керівника відкриється одразу після виставлення підсумкової оцінки захисту',
+      );
+    }
+
     const activeCriteriaRows = await this.db
       .select({ id: reviewCriteria.id })
       .from(reviewCriteria)

@@ -16,6 +16,7 @@ import {
   supervisionRequests,
   theses,
 } from '../database/schema.js';
+import { DeadlinesService } from '../deadlines/deadlines.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import {
   acquireCampaignQueueLock,
@@ -43,6 +44,7 @@ export class CampaignRequestsService {
     private readonly campaignsService: CampaignsService,
     @Optional() private readonly chatsService?: ChatsService,
     @Optional() private readonly notificationsService?: NotificationsService,
+    @Optional() private readonly deadlinesService?: DeadlinesService,
   ) {}
 
   async createRequest(
@@ -555,6 +557,7 @@ export class CampaignRequestsService {
       expiredPending: [],
       promoted: [],
     };
+    let createdThesisId: number | null = null;
 
     try {
       cascadeResult = await this.db.transaction(async (tx) => {
@@ -636,15 +639,19 @@ export class CampaignRequestsService {
           .where(eq(students.userId, existing.studentUserId))
           .limit(1);
 
-        await tx.insert(theses).values({
-          campaignId,
-          studentUserId: existing.studentUserId,
-          supervisorUserId,
-          groupId: studentRow?.groupId ?? null,
-          status: 'assigned',
-          titleUk: existing.proposedTitleUk ?? null,
-          titleEn: null,
-        });
+        const [insertedThesis] = await tx
+          .insert(theses)
+          .values({
+            campaignId,
+            studentUserId: existing.studentUserId,
+            supervisorUserId,
+            groupId: studentRow?.groupId ?? null,
+            status: 'assigned',
+            titleUk: existing.proposedTitleUk ?? null,
+            titleEn: null,
+          })
+          .returning({ id: theses.id });
+        createdThesisId = insertedThesis?.id ?? null;
 
         // Якщо цим прийняттям керівник вичерпав свою квоту — скасовуємо решту його
         // pending-заявок від інших студентів та автоматично просуваємо їхні черги.
@@ -658,6 +665,12 @@ export class CampaignRequestsService {
     } catch (err) {
       if (err instanceof HttpException) throw err;
       mapCampaignPgError(err);
+    }
+
+    if (createdThesisId !== null && this.deadlinesService) {
+      await this.deadlinesService.recalculateThesisDeadlinesStats([
+        createdThesisId,
+      ]);
     }
 
     // Автоматично створюємо (або активуємо) 1-на-1 чат керівника зі студентом

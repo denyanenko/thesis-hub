@@ -22,6 +22,8 @@ export type ThesisStatus =
   | 'failed'
   | 'withdrawn';
 
+export type TopicApprovalStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
 export type SupervisionRequestStatus =
   | 'queued'
   | 'pending'
@@ -53,11 +55,34 @@ export interface CampaignStatsSummary {
   pendingRequestsCount: number;
 }
 
+export interface CampaignDefenseStats {
+  totalThesesCount: number;
+  readyForDefenseCount: number;
+  defendedCount: number;
+  gradedCount: number;
+  failedCount: number;
+  averageDefenseGrade: number | null;
+  submittedReviewsCount: number;
+  eligibleForReviewCount: number;
+}
+
+export interface SendSupervisorReviewRemindersResponse {
+  sentCount: number;
+  message: string;
+}
+
 export interface CampaignMyThesisSummary {
   id: number;
   status: ThesisStatus;
   titleUk: string | null;
   titleEn: string | null;
+  topicApprovalStatus: TopicApprovalStatus;
+  proposedTitleUk: string | null;
+  proposedTitleEn: string | null;
+  topicStudentComment: string | null;
+  topicReviewComment: string | null;
+  topicSubmittedAt: string | null;
+  topicApprovedAt: string | null;
   defenseGrade?: number | null;
   deadlinesMetPercent?: number | null;
   hasSubmittedReview?: boolean;
@@ -97,6 +122,7 @@ export interface CampaignListItem {
   description: string | null;
   defaultSupervisorQuota: number | null;
   maxActiveRequests: number;
+  requireEnglishTitle: boolean;
   selectionStartsAt: string | null;
   selectionEndsAt: string | null;
   defenseStartsAt: string | null;
@@ -233,6 +259,15 @@ export interface CampaignSupervisorThesisItem {
   status: ThesisStatus;
   titleUk: string | null;
   titleEn: string | null;
+  topicApprovalStatus: TopicApprovalStatus;
+  proposedTitleUk: string | null;
+  proposedTitleEn: string | null;
+  topicStudentComment: string | null;
+  topicReviewComment: string | null;
+  topicSubmittedAt: string | null;
+  topicApprovedAt: string | null;
+  defenseGrade: number | null;
+  deadlinesMetPercent: number | null;
   assignedAt: string;
   defendedAt: string | null;
   student: {
@@ -304,6 +339,7 @@ export interface CampaignWorkspaceResponse {
   supervisors: CampaignSupervisorItem[];
   participants: CampaignParticipantItem[];
   excludedStudents: CampaignParticipantItem[];
+  defenseStats: CampaignDefenseStats | null;
   myThesis: CampaignMyThesisSummary | null;
   mySupervisor: CampaignMySupervisorSummary | null;
   mySupervisedTheses: CampaignSupervisorThesisItem[];
