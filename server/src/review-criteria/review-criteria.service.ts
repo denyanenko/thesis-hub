@@ -259,7 +259,7 @@ export class ReviewCriteriaService {
   private assertCodeNotReserved(code: string): void {
     if (RESERVED_ACADEMIC_CODES.has(code.trim().toUpperCase())) {
       throw new BadRequestException(
-        `Код «${code}» зарезервовано для вбудованих академічних критеріїв (C1–C4).`,
+        `Код «${code}» зарезервовано для вбудованих академічних критеріїв.`,
       );
     }
   }

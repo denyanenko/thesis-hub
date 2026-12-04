@@ -18,7 +18,7 @@ const trimOptionalString = ({ value }: { value: unknown }) => {
 export class UpdateSupervisorProfileDto {
   @ApiPropertyOptional({
     example: 24,
-    description: 'Кількість наукових публікацій (використовується для критерію C1)',
+    description: 'Кількість наукових публікацій наукового керівника',
   })
   @IsOptional()
   @Type(() => Number)
@@ -30,7 +30,7 @@ export class UpdateSupervisorProfileDto {
   @ApiPropertyOptional({
     example: 18,
     description:
-      'Кількість захищених робіт під керівництвом до впровадження системи (базовий досвід для C2)',
+      'Кількість захищених робіт під керівництвом до впровадження системи',
   })
   @IsOptional()
   @Type(() => Number)

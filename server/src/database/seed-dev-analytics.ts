@@ -118,7 +118,7 @@ async function runDevAnalyticsSeed() {
 
     const rand = seededRandom(20260417);
 
-    // 1. Заповнюємо профілі керівників (C1, базовий C2, наукові інтереси) пакетним UPDATE
+    // 1. Заповнюємо профілі керівників (публікації, базовий досвід, наукові інтереси) пакетним UPDATE
     const profileUpdates: Array<{
       userId: number;
       publicationsCount: number;
@@ -292,7 +292,7 @@ async function runDevAnalyticsSeed() {
       }
     }
 
-    // 3. Історична завершена кампанія на перших 3 кафедрах з керівниками та студентами (для реальних C3 і C4 + тесту форми відгуку)
+    // 3. Історична завершена кампанія на перших 3 кафедрах з керівниками та студентами (для реальної статистики захистів і дедлайнів + тесту форми відгуку)
     let createdHistoricalTheses = 0;
     const activeDepartments = await db
       .select({ id: orgUnits.id, name: orgUnits.name })
@@ -355,7 +355,7 @@ async function runDevAnalyticsSeed() {
             academicYear: HISTORICAL_ACADEMIC_YEAR,
             status: 'completed',
             description:
-              'Демонстраційна архівна кампанія для формування історичної статистики (середній бал захистів C3 та своєчасність етапів C4).',
+              'Демонстраційна архівна кампанія для формування історичної статистики (середній бал захистів та своєчасність виконання етапів).',
             completedAt: '2025-06-30T15:00:00.000Z',
           })
           .returning({ id: thesisCampaigns.id });
