@@ -26,6 +26,8 @@ import {
   chatMessages,
   chatParticipants,
   chatRooms,
+  deadlineSubmissions,
+  deadlines,
   educationalPrograms,
   groups,
   orgUnits,
@@ -1280,7 +1282,7 @@ export class UsersService {
   /**
    * Повертає мапу причин блокування фізичного видалення користувачів через наявність
    * пов’язаних предметних записів (кваліфікаційні роботи, заявки до керівників,
-   * відгуки студентів, сесії вибору керівника, робочі чати тощо).
+   * відгуки студентів, сесії вибору керівника, робочі чати, дедлайни тощо).
    *
    * При додаванні нових предметних таблиць із зовнішніми ключами на `users` / `students` /
    * `supervisors` / `admins` (із `ON DELETE RESTRICT`) обов’язково доповнити цей метод,
@@ -1304,6 +1306,8 @@ export class UsersService {
       chatParticipantRows,
       chatMessageRows,
       chatRoomRows,
+      deadlineRows,
+      deadlineSubmissionRows,
     ] = await Promise.all([
       this.db
         .select({
@@ -1369,6 +1373,32 @@ export class UsersService {
             inArray(chatRooms.studentUserId, userIds),
             inArray(chatRooms.directUserLowId, userIds),
             inArray(chatRooms.directUserHighId, userIds),
+          ),
+        ),
+      this.db
+        .select({
+          createdByUserId: deadlines.createdByUserId,
+          ownerUserId: deadlines.ownerUserId,
+          supervisorUserId: deadlines.supervisorUserId,
+        })
+        .from(deadlines)
+        .where(
+          or(
+            inArray(deadlines.createdByUserId, userIds),
+            inArray(deadlines.ownerUserId, userIds),
+            inArray(deadlines.supervisorUserId, userIds),
+          ),
+        ),
+      this.db
+        .select({
+          userId: deadlineSubmissions.userId,
+          reviewedByUserId: deadlineSubmissions.reviewedByUserId,
+        })
+        .from(deadlineSubmissions)
+        .where(
+          or(
+            inArray(deadlineSubmissions.userId, userIds),
+            inArray(deadlineSubmissions.reviewedByUserId, userIds),
           ),
         ),
     ]);
@@ -1470,6 +1500,31 @@ export class UsersService {
       for (const id of relatedIds) {
         if (id !== null && userIdSet.has(id) && !reasons.has(id)) {
           reasons.set(id, chatBlockedMessage);
+        }
+      }
+    }
+
+    const deadlineBlockedMessage =
+      'Неможливо видалити користувача, оскільки з ним пов’язані дедлайни або позначки їх виконання. Залиште обліковий запис деактивованим.';
+
+    for (const row of deadlineRows) {
+      const relatedIds = [
+        row.createdByUserId,
+        row.ownerUserId,
+        row.supervisorUserId,
+      ];
+      for (const id of relatedIds) {
+        if (id !== null && userIdSet.has(id) && !reasons.has(id)) {
+          reasons.set(id, deadlineBlockedMessage);
+        }
+      }
+    }
+
+    for (const row of deadlineSubmissionRows) {
+      const relatedIds = [row.userId, row.reviewedByUserId];
+      for (const id of relatedIds) {
+        if (id !== null && userIdSet.has(id) && !reasons.has(id)) {
+          reasons.set(id, deadlineBlockedMessage);
         }
       }
     }

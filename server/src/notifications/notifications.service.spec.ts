@@ -93,6 +93,8 @@ function createMocks() {
   return {
     service,
     insertedRow,
+    insert,
+    insertValues,
     insertReturning,
     selectResults,
     updateReturning,
@@ -128,6 +130,13 @@ describe('NotificationsService', () => {
     });
     expect(
       SYSTEM_NOTIFICATION_DELIVERY_POLICY.campaign_supervisor_updated,
+    ).toEqual({
+      toast: false,
+      push: false,
+      email: false,
+    });
+    expect(
+      SYSTEM_NOTIFICATION_DELIVERY_POLICY.campaign_status_changed,
     ).toEqual({
       toast: false,
       push: false,
@@ -209,6 +218,73 @@ describe('NotificationsService', () => {
       notification: expect.objectContaining({
         type: 'supervision_request_withdrawn',
       }),
+      showToast: false,
+    });
+    expect(mocks.dispatchSystemEventPush).not.toHaveBeenCalled();
+    expect(mocks.sendSystemEventNotificationEmail).not.toHaveBeenCalled();
+  });
+
+  it('створює масове тихе сповіщення про зміну етапу кампанії батчем (без toast, Push та Email) і ігнорує перехід у draft', async () => {
+    const mocks = createMocks();
+
+    await mocks.service.notifyCampaignStatusChanged({
+      campaignId: 5,
+      campaignName: 'ІСТ — Бакалаври 2025/2026',
+      prevStatus: 'supervisor_selection',
+      nextStatus: 'draft',
+      recipientUserIds: [10, 11],
+    });
+
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.emitSystemNotification).not.toHaveBeenCalled();
+
+    mocks.insertReturning.mockResolvedValueOnce([
+      {
+        ...mocks.insertedRow,
+        id: 101,
+        userId: 10,
+        type: 'campaign_status_changed',
+        title: 'Розпочато етап вибору керівника',
+      },
+      {
+        ...mocks.insertedRow,
+        id: 102,
+        userId: 11,
+        type: 'campaign_status_changed',
+        title: 'Розпочато етап вибору керівника',
+      },
+    ]);
+
+    await mocks.service.notifyCampaignStatusChanged({
+      campaignId: 5,
+      campaignName: 'ІСТ — Бакалаври 2025/2026',
+      prevStatus: 'draft',
+      nextStatus: 'supervisor_selection',
+      recipientUserIds: [10, 11, 10],
+    });
+
+    expect(mocks.insert).toHaveBeenCalledTimes(1);
+    expect(mocks.insertValues).toHaveBeenCalledWith([
+      expect.objectContaining({
+        userId: 10,
+        type: 'campaign_status_changed',
+        campaignId: 5,
+        actionUrl: '/campaigns/5',
+      }),
+      expect.objectContaining({
+        userId: 11,
+        type: 'campaign_status_changed',
+        campaignId: 5,
+        actionUrl: '/campaigns/5',
+      }),
+    ]);
+    expect(mocks.emitSystemNotification).toHaveBeenCalledTimes(2);
+    expect(mocks.emitSystemNotification).toHaveBeenNthCalledWith(1, 10, {
+      notification: expect.objectContaining({ id: 101 }),
+      showToast: false,
+    });
+    expect(mocks.emitSystemNotification).toHaveBeenNthCalledWith(2, 11, {
+      notification: expect.objectContaining({ id: 102 }),
       showToast: false,
     });
     expect(mocks.dispatchSystemEventPush).not.toHaveBeenCalled();

@@ -6,9 +6,11 @@ import {
 } from '@nestjs/common';
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import type {
+  CampaignStatus,
   CampaignStudentOverrideType,
   ThesisStatus,
 } from '../campaigns/campaigns.types.js';
+import { getDefenseGradeScale } from '../campaigns/defense-grade.util.js';
 import {
   ChatNotificationsService,
   getCurrentKyivHour,
@@ -40,10 +42,11 @@ export interface NotificationDeliveryPolicy {
 
 /**
  * Політика доставки системних сповіщень за каналами:
- * - Ключові події заявок та призначень: дзвіночок + спливаюче сповіщення + Web Push + Email.
- * - Помірні події (оновлення статусу/теми КР, індивідуальний виняток): дзвіночок + toast + Web Push
+ * - Ключові події заявок, призначень, тем та нагадувань про дедлайни: дзвіночок + toast + Web Push + Email.
+ * - Помірні події (оновлення статусу/теми КР, індивідуальний виняток, події дедлайнів): дзвіночок + toast + Web Push
  *   (email для статусу КР надсилається лише для фінальних станів через emailOverride).
- * - Тихі події (відкликання активної заявки, зміна квоти/участі керівника): лише дзвіночок у системі.
+ * - Тихі події (відкликання активної заявки, зміна квоти/участі керівника, зміна етапу кампанії):
+ *   лише дзвіночок у системі (без toast, Web Push та Email).
  */
 export const SYSTEM_NOTIFICATION_DELIVERY_POLICY: Record<
   SystemNotificationType,
@@ -59,6 +62,16 @@ export const SYSTEM_NOTIFICATION_DELIVERY_POLICY: Record<
   campaign_student_override: { toast: true, push: true, email: false },
   supervision_request_withdrawn: { toast: false, push: false, email: false },
   campaign_supervisor_updated: { toast: false, push: false, email: false },
+  campaign_status_changed: { toast: false, push: false, email: false },
+  topic_submitted: { toast: true, push: true, email: true },
+  topic_approved: { toast: true, push: true, email: true },
+  topic_rejected: { toast: true, push: true, email: true },
+  deadline_created: { toast: true, push: true, email: false },
+  deadline_submitted: { toast: true, push: true, email: false },
+  deadline_reviewed: { toast: true, push: true, email: false },
+  deadline_reminder: { toast: true, push: true, email: true },
+  defense_graded: { toast: true, push: true, email: true },
+  supervisor_review_reminder: { toast: true, push: true, email: true },
 };
 
 const THESIS_STATUS_LABELS_UK: Record<ThesisStatus, string> = {
@@ -71,6 +84,34 @@ const THESIS_STATUS_LABELS_UK: Record<ThesisStatus, string> = {
   failed: 'Не захищено',
   withdrawn: 'Знято з участі',
 };
+
+const CAMPAIGN_STATUS_COPY_UK: Record<
+  Exclude<CampaignStatus, 'draft'>,
+  { title: string; buildBody: (campaignName: string) => string }
+> = {
+  supervisor_selection: {
+    title: 'Розпочато етап вибору керівника',
+    buildBody: (campaignName) =>
+      `Кампанію «${campaignName}» переведено на етап «Вибір наукового керівника». Студенти можуть подавати заявки, а керівники — розглядати вхідні звернення.`,
+  },
+  in_progress: {
+    title: 'Розпочато етап виконання робіт',
+    buildBody: (campaignName) =>
+      `Кампанію «${campaignName}» переведено на етап «Виконання робіт». Етап вибору наукових керівників завершено.`,
+  },
+  defense: {
+    title: 'Розпочато етап захисту робіт',
+    buildBody: (campaignName) =>
+      `Кампанію «${campaignName}» переведено на етап «Захист робіт».`,
+  },
+  completed: {
+    title: 'Кампанію кваліфікаційних робіт завершено',
+    buildBody: (campaignName) =>
+      `Кампанію «${campaignName}» переведено у статус «Завершено».`,
+  },
+};
+
+const IN_APP_BATCH_SIZE = 500;
 
 const FINAL_THESIS_STATUSES = new Set<ThesisStatus>([
   'defended',
@@ -125,6 +166,21 @@ function formatShortName(user: {
   lastName: string;
 }): string {
   return [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+}
+
+function formatKyivDateTime(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('uk-UA', {
+      timeZone: 'Europe/Kyiv',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
 }
 
 function toNotificationItem(
@@ -364,6 +420,98 @@ export class NotificationsService {
       );
       return null;
     }
+  }
+
+  /**
+   * Пакетне створення сповіщень у Дзвіночок (та за бажанням Toast через WebSocket)
+   * без лавинної розсилки Email/Push.
+   */
+  async createInAppBatch(params: {
+    recipientUserIds: number[];
+    type: SystemNotificationType;
+    title: string;
+    body: string;
+    actionUrl?: string | null;
+    campaignId?: number | null;
+    showToast?: boolean;
+  }): Promise<void> {
+    const uniqueUserIds = Array.from(new Set(params.recipientUserIds));
+    if (uniqueUserIds.length === 0) {
+      return;
+    }
+
+    const title = clampText(params.title, 200);
+    const body = clampText(params.body, 1000);
+    const actionUrl = params.actionUrl
+      ? clampText(params.actionUrl, 300)
+      : null;
+
+    if (!title || !body) {
+      return;
+    }
+
+    const policy = SYSTEM_NOTIFICATION_DELIVERY_POLICY[params.type];
+    const showToast = params.showToast ?? policy.toast;
+
+    try {
+      for (let i = 0; i < uniqueUserIds.length; i += IN_APP_BATCH_SIZE) {
+        const chunk = uniqueUserIds.slice(i, i + IN_APP_BATCH_SIZE);
+        const insertedRows = await this.db
+          .insert(systemNotifications)
+          .values(
+            chunk.map((userId) => ({
+              userId,
+              type: params.type,
+              title,
+              body,
+              actionUrl,
+              campaignId: params.campaignId ?? null,
+            })),
+          )
+          .returning();
+
+        for (const row of insertedRows) {
+          this.realtime.emitSystemNotification(row.userId, {
+            notification: toNotificationItem(row),
+            showToast,
+          });
+        }
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Не вдалося створити пакетні сповіщення (${params.type}): ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * Масове тихе сповіщення про зміну етапу кампанії (лише Дзвіночок у системі, без Toast / Web Push / Email).
+   * Для переходу у статус «Чернетка» (draft) сповіщення не створюється.
+   */
+  async notifyCampaignStatusChanged(params: {
+    campaignId: number;
+    campaignName: string;
+    prevStatus: CampaignStatus;
+    nextStatus: CampaignStatus;
+    recipientUserIds: number[];
+  }): Promise<void> {
+    if (
+      params.nextStatus === 'draft' ||
+      params.prevStatus === params.nextStatus
+    ) {
+      return;
+    }
+
+    const copy = CAMPAIGN_STATUS_COPY_UK[params.nextStatus];
+    await this.createInAppBatch({
+      recipientUserIds: params.recipientUserIds,
+      type: 'campaign_status_changed',
+      title: copy.title,
+      body: copy.buildBody(params.campaignName),
+      actionUrl: `/campaigns/${params.campaignId}`,
+      campaignId: params.campaignId,
+      showToast: false,
+    });
   }
 
   async notifySupervisionRequestReceived(params: {
@@ -737,7 +885,7 @@ export class NotificationsService {
 
     if (statusChanged && params.nextStatus === 'defended') {
       parts.push(
-        'Вітаємо із захистом! Ви вже можете залишити анонімний відгук про співпрацю з науковим керівником на сторінці кампанії.',
+        'Вітаємо із захистом! Щойно адміністратор внесе підсумкову оцінку, на сторінці кампанії відкриється анонімне опитування про наукового керівника.',
       );
     }
 
@@ -756,10 +904,7 @@ export class NotificationsService {
       actionUrl: `/campaigns/${params.campaignId}`,
       campaignId: params.campaignId,
       emailOverride: shouldSendEmail,
-      actionLabel:
-        params.nextStatus === 'defended'
-          ? 'Залишити анонімний відгук'
-          : 'Переглянути роботу',
+      actionLabel: 'Переглянути роботу',
     });
   }
 
@@ -848,6 +993,342 @@ export class NotificationsService {
           : `/campaigns/${params.campaignId}`,
       campaignId: params.campaignId,
     });
+  }
+
+  async notifyTopicSubmitted(params: {
+    campaignId: number;
+    supervisorUserId: number;
+    studentUserId: number;
+    proposedTitleUk: string;
+    proposedTitleEn: string | null;
+    isChangeRequest: boolean;
+  }): Promise<void> {
+    const context = await this.loadNamesContext(params.campaignId, [
+      params.studentUserId,
+    ]);
+    if (!context) return;
+
+    const studentName =
+      context.userNames.get(params.studentUserId) ?? 'Студент';
+    const enPart = params.proposedTitleEn?.trim()
+      ? ` (англ.: «${clampText(params.proposedTitleEn, 180)}»)`
+      : '';
+
+    await this.createAndDispatch({
+      userId: params.supervisorUserId,
+      type: 'topic_submitted',
+      title: params.isChangeRequest
+        ? 'Запит на зміну теми роботи'
+        : 'Подано тему роботи на затвердження',
+      body: `Студент ${studentName} подав(-ла) ${params.isChangeRequest ? 'оновлену ' : ''}тему роботи в кампанії «${context.campaignName}»: «${clampText(params.proposedTitleUk, 220)}»${enPart}.`,
+      actionUrl: `/campaigns/${params.campaignId}`,
+      campaignId: params.campaignId,
+      actionLabel: 'Переглянути тему',
+    });
+  }
+
+  async notifyTopicDecision(params: {
+    campaignId: number;
+    studentUserId: number;
+    actorUserId: number;
+    decision: 'approved' | 'rejected' | 'updated';
+    titleUk: string | null;
+    titleEn?: string | null;
+    comment?: string | null;
+  }): Promise<void> {
+    const context = await this.loadNamesContext(params.campaignId, [
+      params.actorUserId,
+    ]);
+    if (!context) return;
+
+    const actorName =
+      context.userNames.get(params.actorUserId) ?? 'Науковий керівник';
+    const commentPart = params.comment?.trim()
+      ? ` Коментар: «${clampText(params.comment, 300)}».`
+      : '';
+    const titlePart = params.titleUk?.trim()
+      ? ` Тема: «${clampText(params.titleUk, 220)}»${params.titleEn?.trim() ? ` (${clampText(params.titleEn, 180)})` : ''}.`
+      : '';
+
+    if (params.decision === 'approved') {
+      await this.createAndDispatch({
+        userId: params.studentUserId,
+        type: 'topic_approved',
+        title: 'Тему роботи затверджено',
+        body: `${actorName} затвердив(-ла) тему вашої роботи в кампанії «${context.campaignName}».${titlePart}${commentPart}`,
+        actionUrl: `/campaigns/${params.campaignId}`,
+        campaignId: params.campaignId,
+        actionLabel: 'Переглянути роботу',
+      });
+      return;
+    }
+
+    if (params.decision === 'updated') {
+      await this.createAndDispatch({
+        userId: params.studentUserId,
+        type: 'topic_approved',
+        title: 'Оновлено затверджену тему роботи',
+        body: `${actorName} оновив(-ла) тему вашої роботи в кампанії «${context.campaignName}».${titlePart}${commentPart}`,
+        actionUrl: `/campaigns/${params.campaignId}`,
+        campaignId: params.campaignId,
+        actionLabel: 'Переглянути роботу',
+      });
+      return;
+    }
+
+    await this.createAndDispatch({
+      userId: params.studentUserId,
+      type: 'topic_rejected',
+      title: 'Тему роботи повернуто на доопрацювання',
+      body: `${actorName} відхилив(-ла) подану тему роботи в кампанії «${context.campaignName}».${commentPart} Внесіть правки та подайте тему повторно.`,
+      actionUrl: `/campaigns/${params.campaignId}`,
+      campaignId: params.campaignId,
+      actionLabel: 'Оновити тему',
+    });
+  }
+
+  async notifyDeadlineCreatedOrUpdated(params: {
+    campaignId: number | null;
+    recipientUserIds: number[];
+    deadlineTitle: string;
+    startAt: string | null;
+    dueAt: string;
+    isUpdate: boolean;
+    sourceLabel: string;
+    isBroadcast: boolean;
+  }): Promise<void> {
+    const uniqueRecipients = Array.from(new Set(params.recipientUserIds));
+    if (uniqueRecipients.length === 0) return;
+
+    const dateLabel = params.startAt
+      ? `${formatKyivDateTime(params.startAt)} — ${formatKyivDateTime(params.dueAt)}`
+      : `до ${formatKyivDateTime(params.dueAt)}`;
+
+    const title = params.isUpdate
+      ? 'Оновлено дедлайн'
+      : 'Призначено новий дедлайн';
+    const body = `${params.sourceLabel} ${params.isUpdate ? 'оновив(-ла)' : 'призначив(-ла)'} дедлайн «${clampText(params.deadlineTitle, 180)}» (${dateLabel}).`;
+    const actionUrl = params.campaignId
+      ? `/calendar?campaignId=${params.campaignId}`
+      : '/calendar';
+
+    if (params.isBroadcast || uniqueRecipients.length > 15) {
+      await this.createInAppBatch({
+        recipientUserIds: uniqueRecipients,
+        type: 'deadline_created',
+        title,
+        body,
+        actionUrl,
+        campaignId: params.campaignId,
+        showToast: false,
+      });
+      return;
+    }
+
+    await Promise.all(
+      uniqueRecipients.map((userId) =>
+        this.createAndDispatch({
+          userId,
+          type: 'deadline_created',
+          title,
+          body,
+          actionUrl,
+          campaignId: params.campaignId,
+          actionLabel: 'Відкрити календар',
+        }),
+      ),
+    );
+  }
+
+  async notifyDeadlineSubmitted(params: {
+    campaignId: number | null;
+    supervisorUserId: number;
+    studentUserId: number;
+    deadlineTitle: string;
+    studentComment?: string | null;
+  }): Promise<void> {
+    const userRows = await this.db
+      .select({
+        id: users.id,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        patronymic: users.patronymic,
+      })
+      .from(users)
+      .where(eq(users.id, params.studentUserId))
+      .limit(1);
+
+    const studentName = userRows[0] ? formatFullName(userRows[0]) : 'Студент';
+    const commentLine = params.studentComment?.trim()
+      ? ` Коментар: «${clampText(params.studentComment, 250)}».`
+      : '';
+
+    await this.createAndDispatch({
+      userId: params.supervisorUserId,
+      type: 'deadline_submitted',
+      title: 'Студент позначив виконання дедлайну',
+      body: `${studentName} надіслав(-ла) підтвердження виконання етапу «${clampText(params.deadlineTitle, 180)}».${commentLine}`,
+      actionUrl: params.campaignId
+        ? `/calendar?campaignId=${params.campaignId}`
+        : '/calendar',
+      campaignId: params.campaignId,
+      actionLabel: 'Перевірити виконання',
+    });
+  }
+
+  async notifyDeadlineReviewed(params: {
+    campaignId: number | null;
+    studentUserId: number;
+    reviewerUserId: number;
+    deadlineTitle: string;
+    action: 'approve' | 'request_revision' | 'mark_completed' | 'reset';
+    reviewerComment?: string | null;
+  }): Promise<void> {
+    if (params.action === 'reset') return;
+
+    const reviewerRows = await this.db
+      .select({
+        id: users.id,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        patronymic: users.patronymic,
+      })
+      .from(users)
+      .where(eq(users.id, params.reviewerUserId))
+      .limit(1);
+
+    const reviewerName = reviewerRows[0]
+      ? formatFullName(reviewerRows[0])
+      : 'Науковий керівник';
+    const commentLine = params.reviewerComment?.trim()
+      ? ` Коментар: «${clampText(params.reviewerComment, 250)}».`
+      : '';
+
+    const isCompleted =
+      params.action === 'approve' || params.action === 'mark_completed';
+
+    await this.createAndDispatch({
+      userId: params.studentUserId,
+      type: 'deadline_reviewed',
+      title: isCompleted
+        ? 'Виконання дедлайну підтверджено'
+        : 'Дедлайн повернуто на доопрацювання',
+      body: isCompleted
+        ? `${reviewerName} підтвердив(-ла) виконання етапу «${clampText(params.deadlineTitle, 180)}».${commentLine}`
+        : `${reviewerName} повернув(-ла) на доопрацювання етап «${clampText(params.deadlineTitle, 180)}».${commentLine}`,
+      actionUrl: params.campaignId
+        ? `/calendar?campaignId=${params.campaignId}`
+        : '/calendar',
+      campaignId: params.campaignId,
+      actionLabel: 'Відкрити календар',
+    });
+  }
+
+  async notifyDeadlineReminder(params: {
+    userId: number;
+    campaignId: number | null;
+    title: string;
+    body: string;
+    actionUrl: string;
+    sendEmail: boolean;
+  }): Promise<void> {
+    await this.createAndDispatch({
+      userId: params.userId,
+      type: 'deadline_reminder',
+      title: params.title,
+      body: params.body,
+      actionUrl: params.actionUrl,
+      campaignId: params.campaignId,
+      emailOverride: params.sendEmail,
+      actionLabel: 'Відкрити календар',
+    });
+  }
+
+  async notifyDefenseGraded(params: {
+    campaignId: number;
+    studentUserId: number;
+    supervisorUserId: number;
+    defenseGrade: number;
+    isUpdate: boolean;
+    hasSubmittedReview: boolean;
+  }): Promise<void> {
+    const context = await this.loadNamesContext(params.campaignId, [
+      params.studentUserId,
+      params.supervisorUserId,
+    ]);
+    if (!context) return;
+
+    const scale = getDefenseGradeScale(params.defenseGrade);
+    const studentName =
+      context.userNames.get(params.studentUserId) ?? 'Студент';
+
+    const studentSurveyHint = params.hasSubmittedReview
+      ? ''
+      : ' Тепер ви можете пройти коротке анонімне опитування про співпрацю з науковим керівником на сторінці кампанії.';
+
+    const studentTitle = params.isUpdate
+      ? `Оновлено оцінку захисту: ${params.defenseGrade} / 100 (${scale.ects})`
+      : `Виставлено оцінку захисту: ${params.defenseGrade} / 100 (${scale.ects})`;
+
+    const studentBody = params.isUpdate
+      ? `Оцінку вашої кваліфікаційної роботи в кампанії «${context.campaignName}» оновлено: ${params.defenseGrade} / 100 (${scale.ects} — ${scale.national}).${studentSurveyHint}`
+      : `Вітаємо із захистом! Ваша підсумкова оцінка в кампанії «${context.campaignName}»: ${params.defenseGrade} / 100 (${scale.ects} — ${scale.national}).${studentSurveyHint}`;
+
+    await Promise.all([
+      this.createAndDispatch({
+        userId: params.studentUserId,
+        type: 'defense_graded',
+        title: studentTitle,
+        body: studentBody,
+        actionUrl: params.hasSubmittedReview
+          ? `/campaigns/${params.campaignId}`
+          : `/campaigns/${params.campaignId}#supervisor-survey`,
+        campaignId: params.campaignId,
+        actionLabel: params.hasSubmittedReview
+          ? 'Переглянути підсумки'
+          : 'Пройти анонімне опитування',
+      }),
+      this.createAndDispatch({
+        userId: params.supervisorUserId,
+        type: 'defense_graded',
+        title: params.isUpdate
+          ? 'Оновлено оцінку захисту підопічного'
+          : 'Зафіксовано результат захисту підопічного',
+        body: `Студент(ка) ${studentName} у кампанії «${context.campaignName}» має оцінку захисту ${params.defenseGrade} / 100 (${scale.ects} — ${scale.national}).`,
+        actionUrl: `/campaigns/${params.campaignId}`,
+        campaignId: params.campaignId,
+        emailOverride: false,
+        actionLabel: 'Відкрити кампанію',
+      }),
+    ]);
+  }
+
+  async notifySupervisorReviewReminder(params: {
+    campaignId: number;
+    studentUserIds: number[];
+  }): Promise<void> {
+    const uniqueIds = Array.from(new Set(params.studentUserIds));
+    if (uniqueIds.length === 0) return;
+
+    const context = await this.loadNamesContext(params.campaignId, []);
+    if (!context) return;
+
+    const title = 'Пройдіть анонімне опитування про наукового керівника';
+    const body = `Нагадуємо: після виставлення оцінки захисту в кампанії «${context.campaignName}» ви можете залишити анонімний відгук про співпрацю з керівником. Оцінки зберігаються без прив’язки до вашого профілю та допоможуть майбутнім студентам.`;
+
+    await Promise.all(
+      uniqueIds.map((userId) =>
+        this.createAndDispatch({
+          userId,
+          type: 'supervisor_review_reminder',
+          title,
+          body,
+          actionUrl: `/campaigns/${params.campaignId}#supervisor-survey`,
+          campaignId: params.campaignId,
+          actionLabel: 'Пройти опитування',
+        }),
+      ),
+    );
   }
 
   private async countUnread(userId: number): Promise<number> {
